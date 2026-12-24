@@ -1,0 +1,38 @@
+# Publishes a release that was prepared as a draft: takes its files and its text over into a release made by this job.
+# Run by hand, with the draft's tag. It stops if a file's SHA-256 is not in the draft's text.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the draft, for example v1.0.0
+        required: true
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Take the draft
+        run: |
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh release view "$TAG" --json body --jq .body > notes.md
+          gh release view "$TAG" --json name --jq .name > title.txt
+          mkdir files
+          gh release download "$TAG" --dir files
+      - name: Check the files
+        run: |
+          cd files
+          for f in *; do
+            sum="$(sha256sum "$f" | cut -d' ' -f1)"
+            echo "$sum  $f"
+            grep -q "$sum" ../notes.md
+          done
+      - name: Publish
+        run: |
+          gh release delete "$TAG" --yes
+          gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "$(cat title.txt)" --notes-file notes.md

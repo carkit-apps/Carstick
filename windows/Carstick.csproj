@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- .NET Framework 4.8 ships with Windows 10 and 11: a tiny exe, nothing to install. -->
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <!-- Product name: change here and in AppInfo.cs to rename. -->
+    <AssemblyName>Carstick</AssemblyName>
+    <RootNamespace>Carstick</RootNamespace>
+    <Product>Carstick</Product>
+    <Copyright>The Carstick authors, MIT License</Copyright>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\carstick.ico</ApplicationIcon>
+    <Version>1.0.1</Version>
+    <!-- A single file: no Carstick.exe.config (.NET Framework 4.8 runs the exe without it). -->
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <!-- No path of the build computer in the exe (the PDB path and source paths in stack traces). -->
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=Carstick</PathMap>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\*.ico;Assets\*.ttf" LogicalName="Carstick.Assets.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+
+  <!-- The app library's catalogue and icons. The APK files are not in the exe: they are downloaded when installed. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\apps\catalog.json" LogicalName="Carstick.Library/catalog.json" />
+    <EmbeddedResource Include="..\apps\icons\public\*.png" LogicalName="Carstick.Library/icons/public/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The Christmas sounds (Sounds.cs). Their authors and licences: extras\christmas-sounds\CREDITS.md. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\extras\christmas-sounds\*.wav" LogicalName="Carstick.Sounds/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The car's file server is embedded in the exe. -->
+  <ItemGroup>
+    <!-- Built by phone-server\build.ps1 (needs Go). -->
+    <EmbeddedResource Include="..\phone-server\build\psftp-*.gz" LogicalName="Carstick.Assets.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
