@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 3/3] No solver script download from GitHub
+
+The JS challenge solver's scripts are built into the app; upstream's last
+resort, when that copy cannot be read, downloaded the same version from
+github.com/yt-dlp/ejs releases and ran it. The car build only uses the
+built-in copy (and the cache made from it).
+---
+ .../nsigsolver/runtime/JsRuntimeChalBaseJCP.kt    | 15 +++------------
+ 1 file changed, 3 insertions(+), 12 deletions(-)
+
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/nsigsolver/runtime/JsRuntimeChalBaseJCP.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/nsigsolver/runtime/JsRuntimeChalBaseJCP.kt
+index 6b8b6815..434d38cb 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/nsigsolver/runtime/JsRuntimeChalBaseJCP.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/nsigsolver/runtime/JsRuntimeChalBaseJCP.kt
+@@ -19,7 +19,6 @@ internal abstract class JsRuntimeChalBaseJCP: JsChallengeProvider() {
+     protected val cacheSection = "challenge-solver"
+ 
+     private val jcpGuideUrl = "https://github.com/yt-dlp/yt-dlp/wiki/YouTube-JS-Challenges"
+-    private val repository = "yt-dlp/ejs"
+     override val supportedTypes = listOf(JsChallengeType.N, JsChallengeType.SIG)
+     protected val scriptVersion = "0.0.1"
+     protected val libPrefix = "nsigsolver/"
+@@ -182,8 +181,9 @@ internal abstract class JsRuntimeChalBaseJCP: JsChallengeProvider() {
+     protected open fun iterScriptSources(): Sequence<Pair<ScriptSource, (scriptType: ScriptType) -> Script?>> = sequence {
+         yieldAll(listOf(
+             Pair(ScriptSource.CACHE, ::cachedSource),
+-            Pair(ScriptSource.BUILTIN, ::builtinSource),
+-            Pair(ScriptSource.WEB, ::webReleaseSource)
++            Pair(ScriptSource.BUILTIN, ::builtinSource)
++            // Car build: no download of the solver script from github.com/yt-dlp/ejs (upstream's last resort when
++            // the copy built into the app cannot be read): the built-in copy is the same version.
+         ))
+     }
+ 
+@@ -199,14 +199,5 @@ internal abstract class JsRuntimeChalBaseJCP: JsChallengeProvider() {
+         return Script(scriptType, ScriptVariant.UNMINIFIED, ScriptSource.BUILTIN, scriptVersion, code)
+     }
+ 
+-    private fun webReleaseSource(scriptType: ScriptType): Script? {
+-        val fileName = minScriptFilenames[scriptType] ?: return null
+-        val url = "https://github.com/$repository/releases/download/$scriptVersion/$fileName"
+-        val code = ie.downloadWebpageWithRetries(url, "[${tag}] Failed to download challenge solver ${scriptType.value} script")
+-        Log.d(tag, "[${tag}] Downloading challenge solver ${scriptType.value} script from $url")
+-        ie.cache.store(cacheSection, scriptType.value, CachedData(code))
+-        return Script(scriptType, ScriptVariant.MINIFIED, ScriptSource.WEB, scriptVersion, code)
+-    }
+-
+     // endregion: challenge solver script
+ }
+\ No newline at end of file
