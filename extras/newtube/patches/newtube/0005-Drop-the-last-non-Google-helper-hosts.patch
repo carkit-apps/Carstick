@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 5/6] Drop the last non-Google helper hosts
+
+About-screen links were wrapped as QR-code pictures from api.qrserver.com
+(the touch build unwrapped them again before opening the real page): links
+are now passed as they are. Utils.getCountryFlagUrl (flagcdn.com) had no
+callers and is deleted.
+---
+ .../smartyoutubetv2/common/utils/Utils.java         | 13 +++----------
+ 1 file changed, 3 insertions(+), 10 deletions(-)
+
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utils/Utils.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utils/Utils.java
+index e8d4e6d9..342ff570 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utils/Utils.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utils/Utils.java
+@@ -129,7 +129,6 @@ public class Utils {
+     private static final String BOOTSTRAP_ACTIVITY_CLASS_NAME = "com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity";
+     private static final String TASK_ID = RemoteControlWorker.class.getSimpleName();
+     private static final String TAG = Utils.class.getSimpleName();
+-    private static final String QR_CODE_URL_TEMPLATE = "https://api.qrserver.com/v1/create-qr-code/?data=%s";
+     private static final int GLOBAL_VOLUME_TYPE = AudioManager.STREAM_MUSIC;
+     private static final String GLOBAL_VOLUME_SERVICE = Context.AUDIO_SERVICE;
+     public static final Handler sHandler = new Handler(Looper.getMainLooper());
+@@ -532,7 +531,9 @@ public class Utils {
+     }
+ 
+     public static String toQrCodeLink(String data) {
+-        return String.format(QR_CODE_URL_TEMPLATE, data);
++        // Car build: the link itself, not a QR-code picture of it from api.qrserver.com (the touch build
++        // unwrapped those again anyway and opened the real page).
++        return data;
+     }
+ 
+     public static void openLink(Context context, String url) {
+@@ -852,14 +853,6 @@ public class Utils {
+                 context.getString(msgResId)));
+     }
+ 
+-    public static String getCountryFlagUrl(String countryCode) {
+-        // Sometimes down
+-        //return "https://countryflagsapi.com/png/" + countryCode;
+-
+-        // https://flagpedia.net/download/api
+-        return String.format("https://flagcdn.com/w160/%s.png", countryCode.toLowerCase());
+-    }
+-
+     public static void showPlayerControls(Context context, boolean show) {
+         PlaybackView view = PlaybackPresenter.instance(context).getView();
+         if (view != null) {
