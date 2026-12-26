@@ -1,0 +1,265 @@
+{
+  "about": "Carstick's app library. An APK that is not in the library folder is downloaded from \"url\" when it is installed (\"member\": the file inside, when that is a zip), and checked against its SHA-256 before every install. \"install\": \"page\" lists an app whose publisher hands it out on its own page only. \"afterInstall\" and \"beforeUninstall\" are the few adb shell commands an app needs besides its APK (see the README for the forms allowed).",
+  "apps": [
+    {
+      "id": "carkit",
+      "name": "Carkit",
+      "package": "dev.ex5.carkit",
+      "version": "0.11.2",
+      "versionCode": 39,
+      "category": "Essentials",
+      "summary": "Charge limit, Android Auto without restrictions for the passenger, comfort, lights by the sun, 360 view looks, loudspeaker, Home Assistant",
+      "description": "A companion app for the car's screen: a menu of pages, each function off until switched on unless said otherwise. With Custom Profiles on the car, the comfort, ambient light and night mode settings are kept per driver and follow the driver chosen there, and Carkit leaves alone what Custom Profiles already does. Charging: a charge limit for AC charging (off on a new install; an update keeps yours; 98 % with a full charge every 30 days once on), charging stopped or started again by hand from the charging icon in the car's top bar or from Carkit's own entry in the Apps list, optionally stopped from the key or when a door opens, and a battery health record. Android Auto: started by itself when you drive off, with your paired phone connected by Bluetooth first if it isn't, and \"No restrictions while driving\" for the passenger. Home Wi-Fi: kept on while plugged in at home, and a stuck connection repaired. Lights: ambient lights from sunset to sunrise or with the headlamps, and the car's night mode set from today's sunrise and sunset. Comfort: the car's own Rapid Cooling when you drive off in a hot car, and seat massage when you drive off or when the car wakes up, on every trip or only every few trips; the massage and light settings of Custom Profiles can be imported once. Loudspeaker: the car's microphone, the car's own sound, or both, through the outside AVAS speaker, until the car moves or passes the speed you set, with echo cancelling. Playing the car's sound outside is new and was tested on an emulator only. ADB access: left to the car on a new install; or \"When Carstick asks\" (ADB on request), which keeps the car's ADB closed until Carstick asks for it with a key (see \"ADB on request\" in Carstick's README), and the USB socket's ADB cable mode for a dealer visit. Home Assistant: the car's state and a few of Carkit's switches over MQTT.",
+      "notes": "At its first opening Carkit shows its terms: on a new install nothing runs until you accept them.\n\nExperimental: it may not work in every car, region or software version. Controls that are not tested yet carry a \"Not tested yet\" tag in the app. Read each page before switching it on.\n\nSet your home Wi-Fi first: open Carkit, Home Wi-Fi page, and type your home Wi-Fi's name (empty on a new install). Keep ADB open, ADB on request, Wi-Fi at home and the Home Assistant bridge only act on that Wi-Fi, and only when it has a password. Carstick can only ask Carkit to open ADB on that Wi-Fi.\n\nWhat it talks to: the car's own vehicle service on the head unit; on the home Wi-Fi, Carstick's requests on TCP port 29090; with the Home Assistant bridge on, the MQTT broker you set (encrypted when the broker offers it for the address you use); openstreetmap.org, only when you tap \"Show on a map\". The Loudspeaker logs in to the instrument cluster as root over SSH (the way Custom Profiles does) only while it is used, and playing the car's sound outside runs a small helper as root on the head unit through the car's own ADB meanwhile. Also, \"No restrictions while driving\", once switched on, runs a script as root on the head unit through the car's own ADB. With Custom Profiles on the car, another small root script reads the settings Carkit has to respect from it (it only reads). No account, no cloud, no update check.\n\nOpen Carkit once after the install: Android does not start an app at boot that was never opened. Its key for ADB on request is readable only from ADB's shell; Carstick fetches it once (see \"ADB on request\" in Carstick's README); the ADB access page can make a new one.",
+      "setup": "Carkit needs five permissions that only ADB can give, and Carstick gives them here (installed another way, Carkit offers \"Give them now\" while the car's ADB is open): reading the system's state and which app is in front, writing Android's secure settings (Keep ADB open switches \"ADB enabled\"; Android Auto uses more of those settings), and location, also in the background (the place for sunrise and sunset, and the connected Wi-Fi's name for the home check, which Android hides without it). The microphone (the Loudspeaker) comes with \"Grant every permission at install\"; with that switch off, Android asks on the Loudspeaker page. The permissions go away with the app.",
+      "afterInstall": [
+        "pm grant --user {user} dev.ex5.carkit android.permission.WRITE_SECURE_SETTINGS",
+        "pm grant --user {user} dev.ex5.carkit android.permission.ACCESS_FINE_LOCATION",
+        "pm grant --user {user} dev.ex5.carkit android.permission.ACCESS_BACKGROUND_LOCATION",
+        "pm grant --user {user} dev.ex5.carkit android.permission.DUMP",
+        "pm grant --user {user} dev.ex5.carkit android.permission.PACKAGE_USAGE_STATS"
+      ],
+      "publisher": "The Carkit authors",
+      "source": "https://github.com/carkit-apps/Carkit",
+      "signer": "AOSP test key",
+      "grant": true,
+      "icon": "",
+      "files": [
+        {
+          "path": "files/carkit/carkit-0.11.2.apk",
+          "url": "https://github.com/carkit-apps/Carkit/releases/download/v0.11.2/carkit-0.11.2.apk",
+          "sha256": "ff9d46f230d32b6f3e74c6904414408978cc70e36d81fdb58621037dc050cfc5",
+          "size": 13616345
+        }
+      ]
+    },
+    {
+      "id": "autocam",
+      "name": "AutoCam",
+      "package": "com.github.autocam",
+      "version": "1.3.0",
+      "versionCode": 14,
+      "category": "Dashcam",
+      "summary": "Dashcam from the car's own cameras: records by itself while driving, also in R, without covering the 360 view",
+      "description": "A dashcam from the car's own four cameras, based on EVCam (GPL-3), with every screen redone. It records by itself from the moment the car leaves P (also in R), stops after parking unless sentry mode (off by default) keeps recording, and never comes up over the car's 360 view. The round pictures of the cameras can be shown straight. Nothing is sent by itself: no update check, no log upload. It installs next to EVCam, as an app of its own; recordings go to DCIM\\AutoCam_Video or to a USB stick.",
+      "notes": "At its first opening AutoCam shows its terms: it does not record until you accept them.\n\nExperimental: it may not work in every car, region or software version. Sentry mode uses the car's battery. A video cut off by a power loss is repaired at the next start, without its last few seconds. The Wi-Fi transfer of recordings is a small web server on the car's Wi-Fi, with a key in its QR code, only while its window is open. The Telegram remote control (off by default) uses the internet only once you enter your own bot's key; fill in who may send commands: an empty list means nobody. \"Show on a map\" loads OpenStreetMap pictures only when you tap it.",
+      "setup": "Given from here (AutoCam's own \"Allow all\" does the same when it was installed another way): reading the system log (only to see whether Carkit is keeping the car awake), drawing over other apps (its floating buttons), all files (recordings in DCIM\\AutoCam_Video, also on a USB stick), usage access (to see when the car's 360 view is in front), and a place on the list of apps the battery saver leaves alone. All of it goes away with the app.",
+      "afterInstall": [
+        "pm grant --user {user} com.github.autocam android.permission.READ_LOGS",
+        "appops set --user {user} com.github.autocam SYSTEM_ALERT_WINDOW allow",
+        "appops set --user {user} com.github.autocam MANAGE_EXTERNAL_STORAGE allow",
+        "appops set --user {user} com.github.autocam GET_USAGE_STATS allow",
+        "dumpsys deviceidle whitelist +com.github.autocam"
+      ],
+      "publisher": "The AutoCam authors; a fork of EVCam by suyunkai, English edition by BradTiming",
+      "source": "https://github.com/carkit-apps/AutoCam",
+      "signer": "AutoCam's own key",
+      "grant": true,
+      "icon": "icons/public/autocam.png",
+      "files": [
+        {
+          "path": "files/autocam/autocam-1.3.0.apk",
+          "url": "https://github.com/carkit-apps/AutoCam/releases/download/v1.3.0/autocam-1.3.0.apk",
+          "sha256": "10f2aa644711a424c4e215e7a048a8cac5cc5fe77483cbc1bd739c149552d822",
+          "size": 15297783
+        }
+      ]
+    },
+    {
+      "id": "autotether",
+      "name": "AutoTether",
+      "package": "dev.autotether.car",
+      "version": "0.5.3",
+      "versionCode": 8,
+      "category": "Internet",
+      "summary": "Your phone's internet in the car, over the Wi-Fi of wireless Android Auto. For cars without internet of their own",
+      "description": "With wireless Android Auto, the phone sits on the car's own Wi-Fi, so the car cannot use the phone's hotspot at the same time. AutoTether sends the car's internet through the phone over that same link. It is two small apps: this one in the car, and one on your phone (Android 13 or later). They are paired once, with 6 digits.",
+      "notes": "Install the phone app too: it is at the source below (autotether-phone-...apk).\n\nExperimental: it may not work in every car or with every phone. It uses your phone's mobile data. In the car, open AutoTether, type the 6 digits the phone shows, and tap \"Allow VPN...\". Web pages, streaming and app downloads work this way; UDP (some calls and games) does not go through. No account, and nothing is sent anywhere else.",
+      "setup": "Only for the optional \"system proxy\" way: it needs a permission that only ADB can give. The VPN way does not.",
+      "afterInstall": [
+        "pm grant --user {user} dev.autotether.car android.permission.WRITE_SECURE_SETTINGS"
+      ],
+      "publisher": "The AutoTether authors",
+      "source": "https://github.com/carkit-apps/AutoTether",
+      "signer": "AOSP test key",
+      "grant": false,
+      "icon": "",
+      "files": [
+        {
+          "path": "files/autotether/autotether-car-0.5.3.apk",
+          "url": "https://github.com/carkit-apps/AutoTether/releases/download/v0.5.3/autotether-car-0.5.3.apk",
+          "sha256": "ae30a70d61f1008c6f847affd0df72f4107e6aed71a83dfbdbaf2a5a9c049503",
+          "size": 194725
+        }
+      ]
+    },
+    {
+      "id": "boom-buds-car",
+      "name": "Boom Buds",
+      "package": "com.github.boombuds.car",
+      "version": "1.0.38-car1",
+      "versionCode": 1003801,
+      "category": "Games",
+      "summary": "The bomb-dropping party game: up to three players on the screen, more with gamepads",
+      "description": "A fan remake of Atomic Bomberman, the 1997 party game: drop bombs, grab power-ups, blow up your friends or the computer. This version is made for the car's screen, with big touch controls.",
+      "notes": "For when the car is parked. Works without a network. Network games need Wi-Fi.",
+      "publisher": "Boom Buds",
+      "source": "https://github.com/boom-buds/boom-buds",
+      "grant": false,
+      "icon": "icons/public/boom-buds-car.png",
+      "files": [
+        {
+          "path": "files/boom-buds-car/boom-buds-1.0.38-car1.apk",
+          "url": "https://github.com/boom-buds/boom-buds/releases/download/v1.0.38/boom-buds-1.0.38-car1.apk",
+          "sha256": "ce6bc72737519d573bccb8e45a8066f5f3102d519ffc468f086d2ce8908d05b8",
+          "size": 139751262
+        }
+      ]
+    },
+    {
+      "id": "capsule-car",
+      "name": "Capsule Reloaded",
+      "package": "com.github.capsulereloaded.car",
+      "version": "1.0.8-car1",
+      "versionCode": 1000801,
+      "category": "Games",
+      "summary": "The capsule-dropping puzzle game: up to three players on the screen, more with gamepads",
+      "description": "A remake of the 2008 puzzle game Capsule SE. This version is made for the car's screen, with big touch controls.",
+      "notes": "For when the car is parked. Works without a network. Network games need Wi-Fi.",
+      "publisher": "Capsule Reloaded",
+      "source": "https://github.com/capsule-reloaded/capsule-reloaded",
+      "grant": false,
+      "icon": "icons/public/capsule-car.png",
+      "files": [
+        {
+          "path": "files/capsule-car/capsule-reloaded-1.0.8-car1.apk",
+          "url": "https://github.com/carkit-apps/Carstick/releases/download/v1.0.0/capsule-reloaded-1.0.8-car1.apk",
+          "sha256": "5979f4de109a5c6525cb7b35c69bc36b33086a4f97d87b6e31b86260206e5f8e",
+          "size": 3970793
+        }
+      ]
+    },
+    {
+      "id": "pong-wars-car",
+      "name": "Pong Wars Reloaded",
+      "package": "com.github.pongwarsreloaded.car",
+      "version": "1.0.12-car2",
+      "versionCode": 1001202,
+      "category": "Games",
+      "summary": "Day against Night on one board: Pong with rackets and power-ups, each player's touch pad and turn keys in one corner",
+      "description": "Day against Night, each eating into the other's half: Pong with rackets, power-ups and computer opponents. This version is made for the car's screen, with big touch controls.",
+      "notes": "For when the car is parked. Works without a network.",
+      "publisher": "Pong Wars Reloaded, from Pong Wars by Koen van Gilst (MIT)",
+      "source": "https://github.com/vnglst/pong-wars",
+      "grant": false,
+      "icon": "icons/public/pong-wars-car.png",
+      "files": [
+        {
+          "path": "files/pong-wars-car/pong-wars-reloaded-1.0.12-car2.apk",
+          "url": "https://github.com/carkit-apps/Carstick/releases/download/v1.0.0/pong-wars-reloaded-1.0.12-car2.apk",
+          "sha256": "e0718399e994cb154cc48c0903bb9d168f06c231da8bb3097660305de6120d78",
+          "size": 3162360
+        }
+      ]
+    },
+    {
+      "id": "newtube-car",
+      "name": "NewTube",
+      "package": "io.github.aleixrodriala.arc",
+      "version": "1.17.2-car",
+      "versionCode": 11702,
+      "category": "Media",
+      "summary": "YouTube without ads for the car's touch screen; signs in with a code from your phone, so the car never holds your Google password",
+      "description": "NewTube is a touch app for YouTube, built on SmartTube's engine. It plays without ads, saves videos to watch offline (Downloads tab), and signs in with a code: the car shows a code, you type it at yt.be/activate on your phone, and the car gets a token that only works for YouTube. This build is changed for the car: a size made for its screen, no update check and no installing of other apps, nothing fetched from servers outside Google, and SponsorBlock, DeArrow and Return YouTube Dislike switched off until you turn them on.",
+      "notes": "Not made or approved by YouTube or by NewTube's author. Signing in is optional; the token is kept in the app's own storage, and Sign out deletes it (you can also revoke it in your Google account).\n\nOptional extras, each sends the video's ID (never your account) to a community server: SponsorBlock (skips sponsor parts), DeArrow (better titles and thumbnails) and dislike counts. Screen size: Settings > General > Interface size. Offline videos go to Movies\\NewTube on the car. Whether video plays while driving is up to the car.",
+      "publisher": "NewTube by aleixrodriala, from SmartTube by yuliskov (MIT); changed for the car by the Carstick authors",
+      "source": "https://github.com/carkit-apps/Carstick/tree/main/extras/newtube",
+      "signer": "Its own key: it does not install over the official NewTube",
+      "licence": "MIT",
+      "grant": false,
+      "icon": "icons/public/newtube-car.png",
+      "files": [
+        {
+          "path": "files/newtube-car/NewTube_1.17.2-car_arm64-v8a.apk",
+          "url": "https://github.com/carkit-apps/Carstick/releases/download/v1.0.0/NewTube_1.17.2-car_arm64-v8a.apk",
+          "sha256": "f3c189cc677df527c33fa543b06d387f9e532c1e366c55d99f1a0e99faf74f66",
+          "size": 48301356
+        }
+      ]
+    },
+    {
+      "id": "dlb-charging",
+      "name": "DLB Charging",
+      "package": "com.yahooeu2k.dlb_charging",
+      "version": "1.1.0",
+      "versionCode": 2,
+      "category": "Charging",
+      "summary": "Adjusts the charging current to your home's spare power, over MQTT",
+      "description": "A charging controller for Geely EVs: it changes the charging current between 5 A and 32 A to follow a power reading you publish on an MQTT topic (household consumption, spare solar power). \"Force Max Charge\" overrides it, and it falls back to steady charging when the data stops. Runs as a service and starts by itself once set up.",
+      "notes": "It only runs while the head unit is on, which during charging means a scheduled charging session. It needs an MQTT broker and something that publishes your power reading there: see the README at the source.",
+      "publisher": "EucalyptusSoftware",
+      "source": "https://github.com/eucalyptussoftware/Charging_Controller",
+      "signer": "AOSP test key (signed by EucalyptusSoftware)",
+      "grant": true,
+      "icon": "",
+      "files": [
+        {
+          "path": "files/dlb-charging/DlbCharging_1.1.0.apk",
+          "sha256": "08dabdbcb12a2298bf90286603318daa7c3c268b23a4dc5b855e17d28fa8e9a5",
+          "size": 6450719,
+          "url": "https://github.com/eucalyptussoftware/Charging_Controller/releases/download/v1.1.0/dlb_charging_1.1.0.zip",
+          "member": "DlbCharging_1.1.0.apk"
+        }
+      ]
+    },
+    {
+      "id": "helper",
+      "name": "Geely EX5 Helper",
+      "package": "com.eucalyptussoftware.ex5.helper",
+      "category": "Essentials",
+      "summary": "Opens Venus Vehicle Tool and the other hidden settings of the car",
+      "description": "Shown on the car as \"Geely Settings Launcher\". It opens the car's hidden settings screens, among them Venus Vehicle Tool on software that has it.",
+      "notes": "Worth having first, and keeping. If a software update takes the engineering menu away, this app may be the way back to the ADB switch (Venus Vehicle Tool > Props > SETTING_FUNC_USB_SWITCH: 0 = ADB, 1 = USB stick).",
+      "publisher": "EucalyptusSoftware",
+      "source": "https://eucalyptussoft.cc/library.html",
+      "essential": true,
+      "install": "page"
+    },
+    {
+      "id": "waze-5.11",
+      "name": "Waze",
+      "package": "com.waze",
+      "category": "Navigation",
+      "summary": "Waze scaled x2 for the EX5 screen, without the Android Auto nag screen",
+      "description": "Waze 5.11.5.1, patched so that its interface is twice as large (readable on the EX5 screen) and the Android Auto screen that kept it from opening is gone. A split app: two APK files, installed together. Patch credit: @Yahooeu2k.",
+      "notes": "On its page as \"Waze\", with \"x2\" in the file name. It comes as a zip with two APK files: unpack it and pick both together in \"Install APK file...\".",
+      "publisher": "EucalyptusSoftware (Waze by Google, patched)",
+      "source": "https://eucalyptussoft.cc/library.html",
+      "install": "page"
+    },
+    {
+      "id": "desktop-icons",
+      "name": "DzB Desktop Icons",
+      "package": "com.flyme.auto.car3d",
+      "category": "Car add-ons",
+      "summary": "App icons, car-control tiles, widgets and live wallpapers on the home screen",
+      "description": "Puts icons of any app on the car's home screen, with tiles for car functions, widgets and live wallpapers. Its page is in Russian; the installing steps it needs over ADB are listed there.",
+      "notes": "Made for another edition of the car's software by its author: it may not work with yours.",
+      "publisher": "@dzero295 (DzB)",
+      "source": "https://ex5app.wingie.ru/apps/64",
+      "install": "page"
+    },
+    {
+      "id": "evcc",
+      "name": "EVCC",
+      "package": "com.kooo.evcc",
+      "category": "Car add-ons",
+      "summary": "Deep customisation suite for Geely head units, from coauto.cc (stable channel)",
+      "description": "EVCC, from the author of EVCam: a customisation suite for Geely head units (quick controls, dashboards, skins, rules and scripts, according to its site, which is in Chinese with English and Russian). 3.5.43 is the stable channel's version of 3 December 2026; the beta channel was at 3.5.57 on 11 December 2026.",
+      "notes": "Not an ordinary app: it is built to modify the head unit's software, and it is activated with a code bought from its author. Read its documentation first.",
+      "publisher": "Kooo (coauto.cc)",
+      "source": "https://evcc.coauto.cc/",
+      "install": "page"
+    }
+  ]
+}
