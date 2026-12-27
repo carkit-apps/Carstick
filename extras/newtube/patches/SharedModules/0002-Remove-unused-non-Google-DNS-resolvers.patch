@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 2/2] Remove unused non-Google DNS resolvers
+
+DohProviders' Cloudflare and CleanBrowsing builders, its providers() list and
+PublicDnsResolver.cloudflare() had no callers. With them gone the only resolvers
+in the code are the system's and Google's (dns.google, 8.8.8.8).
+---
+ .../sharedutils/okhttp/DohProviders.kt        | 45 +------------------
+ .../sharedutils/okhttp/PublicDnsResolver.java |  3 --
+ 2 files changed, 2 insertions(+), 46 deletions(-)
+
+diff --git a/sharedutils/src/main/java/com/liskovsoft/sharedutils/okhttp/DohProviders.kt b/sharedutils/src/main/java/com/liskovsoft/sharedutils/okhttp/DohProviders.kt
+index ce0be4d..13b2509 100644
+--- a/sharedutils/src/main/java/com/liskovsoft/sharedutils/okhttp/DohProviders.kt
++++ b/sharedutils/src/main/java/com/liskovsoft/sharedutils/okhttp/DohProviders.kt
+@@ -6,7 +6,6 @@ import okhttp3.OkHttpClient
+ import okhttp3.dnsoverhttps.DnsOverHttps
+ import java.net.InetAddress
+ import java.net.UnknownHostException
+-import java.util.ArrayList
+ 
+ /**
+  * Temporary registry of known DNS over HTTPS providers.
+@@ -42,48 +41,8 @@ object DohProviders {
+             .build()
+     }
+ 
+-    @JvmStatic
+-    fun buildCloudflare(bootstrapClient: OkHttpClient): DnsOverHttps {
+-        return DnsOverHttps.Builder().client(bootstrapClient)
+-            .url(parseUrl("https://1.1.1.1/dns-query?ct=application/dns-udpwireformat"))
+-            .bootstrapDnsHosts(getByIp("1.1.1.1"), getByIp("1.0.0.1"))
+-            .includeIPv6(false)
+-            .build()
+-    }
+-
+-    @JvmStatic
+-    fun buildCloudflarePost(bootstrapClient: OkHttpClient): DnsOverHttps {
+-        return DnsOverHttps.Builder().client(bootstrapClient)
+-            .url(parseUrl("https://dns.cloudflare.com/.well-known/dns-query"))
+-            .includeIPv6(false)
+-            .post(true)
+-            .build()
+-    }
+-
+-    @JvmStatic
+-    fun buildCleanBrowsing(bootstrapClient: OkHttpClient): DnsOverHttps {
+-        return DnsOverHttps.Builder().client(bootstrapClient)
+-            .url(parseUrl("https://doh.cleanbrowsing.org/doh/family-filter"))
+-            .includeIPv6(false)
+-            .build()
+-    }
+-
+-    @JvmStatic
+-    fun providers(client: OkHttpClient, getOnly: Boolean): List<DnsOverHttps> {
+-        val result = ArrayList<DnsOverHttps>()
+-
+-        result.add(buildGoogle(client))
+-        if (!getOnly) {
+-            result.add(buildGooglePost(client))
+-        }
+-        result.add(buildCloudflare(client))
+-        if (!getOnly) {
+-            result.add(buildCloudflarePost(client))
+-        }
+-        result.add(buildCleanBrowsing(client))
+-
+-        return result
+-    }
++    // Car build: the Cloudflare and CleanBrowsing resolvers and the providers() list were never
++    // used by the app; removed so only Google's resolver remains.
+ 
+     internal fun parseUrl(s: String): HttpUrl {
+         return s.toHttpUrl()
+diff --git a/sharedutils/src/main/java/com/liskovsoft/sharedutils/okhttp/PublicDnsResolver.java b/sharedutils/src/main/java/com/liskovsoft/sharedutils/okhttp/PublicDnsResolver.java
+index 7fb25bf..edcfe66 100644
+--- a/sharedutils/src/main/java/com/liskovsoft/sharedutils/okhttp/PublicDnsResolver.java
++++ b/sharedutils/src/main/java/com/liskovsoft/sharedutils/okhttp/PublicDnsResolver.java
+@@ -123,8 +123,5 @@ public class PublicDnsResolver implements Dns {
+         return new PublicDnsResolver("8.8.8.8", "8.8.4.4", 5);
+     }
+ 
+-    public static Dns cloudflare() {
+-        return new PublicDnsResolver("1.1.1.1", "1.0.0.1", 5);
+-    }
+ }
+ 
