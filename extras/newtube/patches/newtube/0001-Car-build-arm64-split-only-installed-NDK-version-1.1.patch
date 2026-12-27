@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 1/6] Car build: arm64 split only, installed NDK, version
+ 1.17.2-car
+
+The EX5 head unit is arm64 only. ndkVersion points at the NDK installed on the
+build machine (it is used only to strip the bundled .so files), so Gradle never
+tries to fetch NDK 21. versionName gets a -car suffix; versionCode is unchanged.
+---
+ smarttubetv/build.gradle | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/smarttubetv/build.gradle b/smarttubetv/build.gradle
+index be3812f8..ae5ef284 100644
+--- a/smarttubetv/build.gradle
++++ b/smarttubetv/build.gradle
+@@ -153,7 +153,7 @@ android {
+ 
+     compileSdk = project.ext.compileSdkVersion
+     testOptions.unitTests.includeAndroidResources = true
+-    ndkVersion = "21.0.6113669" // reduce size of the *.so files (stripping debug symbols)
++    ndkVersion = "29.0.14206865" // car build: the NDK installed here (it only strips the *.so files)
+     
+     defaultConfig {
+         // values linked with applicationId: searchable.searchSuggestAuthority, searchable.searchSuggestIntentData, VideoContract.CONTENT_AUTHORITY
+@@ -192,7 +192,7 @@ android {
+             reset()
+             // Note, Android could soon start warning users when they run 32-bit apps
+             //include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a' //select ABIs to build APKs for
+-            include 'armeabi-v7a', 'arm64-v8a', 'x86' // v7a main build, x86 for WSL, v8a for Pixel Tablet (no 32 bit support)
++            include 'arm64-v8a' // car build: the EX5 head unit is arm64 only
+             universalApk = true //generate an additional APK that contains all the ABIs
+         }
+     }
+@@ -315,7 +315,7 @@ android {
+             // existing test installs upgrade in place - and encodes the version:
+             // 1.0.0 -> 10000, 1.0.1 -> 10001, 1.1.0 -> 10100, 2.0.0 -> 20000.
+             versionCode 11702
+-            versionName "1.17.2"
++            versionName "1.17.2-car"
+         }
+     }
+ }

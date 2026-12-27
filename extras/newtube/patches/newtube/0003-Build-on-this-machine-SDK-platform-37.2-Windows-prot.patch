@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 3/6] Build on this machine: SDK platform 37.2, Windows protoc
+
+The build machine has Android SDK platform 37.2 rather than 37.0, so every module is compiled
+against it instead of Gradle fetching another platform. The SABR schema compiler (protoc 3.22.3,
+from Maven Central) is taken for the machine that builds; upstream only names the Linux one.
+---
+ build.gradle             | 11 +++++++++++
+ sabr-media3/build.gradle |  4 +++-
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/build.gradle b/build.gradle
+index c7bf0f6b..e6e9fa9f 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -85,3 +85,14 @@ allprojects {
+         }
+     }
+ }
++
++// Car build: the build machine has SDK platform 37.2 (API 37 with minor 2), not 37.0.
++// Compile every Android module against it instead of having Gradle fetch another platform.
++subprojects {
++    afterEvaluate { p ->
++        def android = p.extensions.findByName('android')
++        if (android != null) {
++            android.compileSdkMinor = 2
++        }
++    }
++}
+diff --git a/sabr-media3/build.gradle b/sabr-media3/build.gradle
+index fc19706b..bedb3a08 100644
+--- a/sabr-media3/build.gradle
++++ b/sabr-media3/build.gradle
+@@ -31,7 +31,9 @@ dependencies {
+ 
+ // Same pinned compiler as the isolated proof. Generated classes are build artifacts only.
+ configurations { sabrProtoc }
+-dependencies { sabrProtoc 'com.google.protobuf:protoc:3.22.3:linux-x86_64@exe' }
++// Car build: the protoc for the machine that builds (upstream builds on Linux only; same version, from Maven Central).
++def sabrProtocClassifier = System.getProperty('os.name').toLowerCase().contains('windows') ? 'windows-x86_64' : 'linux-x86_64'
++dependencies { sabrProtoc "com.google.protobuf:protoc:3.22.3:${sabrProtocClassifier}@exe" }
+ def protoRoot = file('src/main/proto')
+ def generatedJava = layout.buildDirectory.dir('generated/sabr/java')
+ abstract class GenerateSabrProto extends Exec {
