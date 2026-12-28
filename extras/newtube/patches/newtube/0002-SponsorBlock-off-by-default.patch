@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 2/6] SponsorBlock off by default
+
+Upstream switches SponsorBlock on for every new install, which sends the ID of
+each played video to sponsor.ajay.app. The car build starts with it off, like
+DeArrow and Return YouTube Dislike already are; Settings > SponsorBlock turns it
+on as before. Existing settings are kept.
+---
+ .../smartyoutubetv2/common/prefs/SponsorBlockData.java        | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/SponsorBlockData.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/SponsorBlockData.java
+index 185efbae..a7d23421 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/SponsorBlockData.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/SponsorBlockData.java
+@@ -247,7 +247,9 @@ public class SponsorBlockData {
+ 
+         String[] split = Helpers.splitData(data);
+ 
+-        mIsSponsorBlockEnabled = Helpers.parseBoolean(split, 0, VERSION.SDK_INT > 19); // Android 4 may have memory problems
++        // Car build: off until the user switches it on (Settings > SponsorBlock), so a fresh install
++        // sends nothing to sponsor.ajay.app. DeArrow and Return YouTube Dislike are off by default upstream.
++        mIsSponsorBlockEnabled = Helpers.parseBoolean(split, 0, false);
+         // categories: index 2
+         // don't skip segment
+         // colorMarkers: index 4
