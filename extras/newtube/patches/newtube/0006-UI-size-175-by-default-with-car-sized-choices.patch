@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 6/6] UI size 175% by default, with car-sized choices
+
+The EX5's screen is 2560x1600 at 160 dpi: at the phone default of 100% feed
+titles are about 14 px high (the car's own apps use about 35). A fresh install
+now starts at 175%, which was checked on the emulator and on the car, and
+Settings > General > Interface size offers 80% to 175% (175% marked as the
+default). Larger sizes are not offered: the feed's column count follows the
+unscaled screen width, so titles get cut short above about 175%.
+---
+ .../liskovsoft/smartyoutubetv2/common/prefs/MainUIData.java | 4 +++-
+ .../java/com/newtube/mobile/ui/settings/AppPages.java       | 6 ++++--
+ 2 files changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/MainUIData.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/MainUIData.java
+index 844b21fd..dccc0164 100644
+--- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/MainUIData.java
++++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/MainUIData.java
+@@ -470,7 +470,9 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener
+ 
+         //mIsCardAnimatedPreviewsEnabled = Helpers.parseBoolean(split, 0, true);
+         mVideoGridScale = Helpers.parseFloat(split, 1, 1.0f); // 4 cards in a row
+-        mUIScale = Helpers.parseFloat(split, 2, 1.0f);
++        // Car build: 175% to start with, for the EX5's 2560x1600 screen at 160 dpi (at 100% the titles are about
++        // 14 px high, the car's own apps use about 35). Settings > Interface > UI scale changes it as before.
++        mUIScale = Helpers.parseFloat(split, 2, 1.75f);
+         mColorSchemeIndex = Helpers.parseInt(split, 3, 1);
+         mIsCardMultilineTitleEnabled = Helpers.parseBoolean(split, 4, true);
+         mChannelCategorySorting = Helpers.parseInt(split, 5, CHANNEL_SORTING_LAST_VIEWED);
+diff --git a/smarttubetv/src/stmobile/java/com/newtube/mobile/ui/settings/AppPages.java b/smarttubetv/src/stmobile/java/com/newtube/mobile/ui/settings/AppPages.java
+index b95ccc7b..4db50a52 100644
+--- a/smarttubetv/src/stmobile/java/com/newtube/mobile/ui/settings/AppPages.java
++++ b/smarttubetv/src/stmobile/java/com/newtube/mobile/ui/settings/AppPages.java
+@@ -114,7 +114,9 @@ final class AppPages {
+      */
+     private static SettingsRow interfaceSize(Context context, MainUIData mainUIData) {
+         List<Float> scales = new ArrayList<>();
+-        for (float scale : new float[] {0.8f, 0.85f, 0.9f, 0.95f, 1.0f, 1.05f, 1.1f, 1.15f, 1.2f, 1.25f, 1.3f}) {
++        // Car build: the car's screen needs more than a phone's (the default is 175%, see MainUIData); above
++        // that the feed's titles get cut short (the column count does not follow the scale).
++        for (float scale : new float[] {0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f, 1.6f, 1.75f}) {
+             scales.add(scale);
+         }
+         float current = mainUIData.getUIScale();
+@@ -129,7 +131,7 @@ final class AppPages {
+         SettingsRow.Choice<Float> choice = SettingsRow.choice(context.getString(R.string.mobile_settings_interface_size));
+         for (float scale : scales) {
+             String label = String.format(Locale.US, "%d%%", Math.round(scale * 100));
+-            choice.option(Math.abs(scale - 1.0f) < 0.001f
++            choice.option(Math.abs(scale - 1.75f) < 0.001f
+                     ? context.getString(R.string.mobile_settings_default_value, label) : label, scale);
+         }
+         // Equality on the rounded percentage: the stored float may not be bit-identical.
