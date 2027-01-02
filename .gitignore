@@ -1,0 +1,30 @@
+# Windows app
+windows/bin/
+windows/obj/
+windows/.vs/
+
+# The car's file server, built by phone-server/build.ps1
+phone-server/build/
+
+# The built app and what it keeps (settings, log)
+/Carstick.exe
+Carstick.config/
+
+# The app library's payload: third-party APKs and their icons are not redistributed.
+# Only apps/catalog.json and apps/build_library.py are versioned.
+apps/files/
+apps/icons/*
+!apps/icons/public/
+
+# Caches
+branding/tools/__pycache__/
+__pycache__/
+
+# Test output (pictures of the store window)
+tests/out/
+
+# Settings and deny-list of tools\publish.ps1 (this computer only)
+publish.local.*
+
+# Kept out of the public copy
+apps/catalog.local.json

@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 2/3] No PoToken servers outside Google
+
+When WebView cannot make a PoToken, upstream asks "cloud" servers for one,
+sending the visitor ID or the video ID; the addresses in the source are
+placeholders (service1.com, service2.com) and a LAN test address. The lists
+are empty in the car build, so that fallback never sends anything (the car's
+WebView makes the token itself).
+---
+ .../com/liskovsoft/youtubeapi/app/potokencloud/Constants.kt  | 5 +----
+ .../com/liskovsoft/youtubeapi/app/potokencloud2/Constants.kt | 4 +---
+ 2 files changed, 2 insertions(+), 7 deletions(-)
+
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/potokencloud/Constants.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/potokencloud/Constants.kt
+index d286bcba..7f3f4a30 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/potokencloud/Constants.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/potokencloud/Constants.kt
+@@ -1,6 +1,3 @@
+ package com.liskovsoft.youtubeapi.app.potokencloud
+ 
+-internal val PO_TOKEN_CLOUD_BASE_URLS = arrayOf(
+-    "https://service1.com",
+-    "https://service2.com"
+-)
+\ No newline at end of file
++internal val PO_TOKEN_CLOUD_BASE_URLS = arrayOf<String>() // car build: no PoToken servers outside Google (upstream: placeholder or test addresses)
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/potokencloud2/Constants.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/potokencloud2/Constants.kt
+index 79163c79..40874133 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/potokencloud2/Constants.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/app/potokencloud2/Constants.kt
+@@ -1,5 +1,3 @@
+ package com.liskovsoft.youtubeapi.app.potokencloud2
+ 
+-internal val PO_TOKEN_CLOUD_BASE_URLS = arrayOf(
+-    "http://192.168.31.61:4416", // local testing server
+-)
+\ No newline at end of file
++internal val PO_TOKEN_CLOUD_BASE_URLS = arrayOf<String>() // car build: no PoToken servers outside Google (upstream: placeholder or test addresses)

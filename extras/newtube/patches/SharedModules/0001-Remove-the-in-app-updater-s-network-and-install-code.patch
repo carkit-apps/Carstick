@@ -1,0 +1,2569 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EX5 build <build@ex5.invalid>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH 1/2] Remove the in-app updater's network and install code
+
+AppUpdateChecker becomes an inert class with the same public API: it never reads
+an update manifest (github.com), downloads an APK or starts an installer. The
+manifest parser, downloader and their tests are deleted, as are the
+install/uninstall helpers in Helpers, and REQUEST_INSTALL_PACKAGES leaves the
+manifest. The FileProvider stays: diagnostic-log sharing and video downloads use it.
+---
+ .../src/main/AndroidManifest.xml              |   3 +-
+ .../appupdatechecker2/AppUpdateChecker.java   | 335 +----------
+ .../appupdatechecker2/core/AppDownloader.java | 222 -------
+ .../core/AppDownloaderListener.java           |  13 -
+ .../core/AppVersionChecker.java               | 220 -------
+ .../core/AppVersionCheckerListener.java       |  13 -
+ .../core/UpdateManifest.java                  | 126 ----
+ .../other/SettingsManager.java                |  97 ---
+ .../downloadmanager/DownloadListener.java     | 144 -----
+ .../downloadmanager/DownloadManager.java      | 559 ------------------
+ .../downloadmanager/DownloadManagerTask.java  | 145 -----
+ .../other/downloadmanager/GoogleResolver.java |  99 ----
+ .../appupdatechecker2/utils/StreamUtils.java  |  32 -
+ .../core/UpdateManifestTest.java              | 108 ----
+ .../downloadmanager/GuardedTransferTest.java  | 129 ----
+ .../other/downloadmanager/StallWatchTest.java |  72 ---
+ .../sharedutils/helpers/Helpers.java          |  37 +-
+ 17 files changed, 22 insertions(+), 2332 deletions(-)
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppDownloader.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppDownloaderListener.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppVersionChecker.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppVersionCheckerListener.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/UpdateManifest.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/SettingsManager.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadListener.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadManager.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadManagerTask.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/GoogleResolver.java
+ delete mode 100644 appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/utils/StreamUtils.java
+ delete mode 100644 appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/core/UpdateManifestTest.java
+ delete mode 100644 appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/GuardedTransferTest.java
+ delete mode 100644 appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/StallWatchTest.java
+
+diff --git a/appupdatechecker2/src/main/AndroidManifest.xml b/appupdatechecker2/src/main/AndroidManifest.xml
+index ff3b7a7..22df4e6 100644
+--- a/appupdatechecker2/src/main/AndroidManifest.xml
++++ b/appupdatechecker2/src/main/AndroidManifest.xml
+@@ -5,8 +5,7 @@
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+-    <!-- Android 8.0 updater fix -->
+-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
++    <!-- Car build: no in-app updater, so no REQUEST_INSTALL_PACKAGES -->
+ 
+     <!-- Add requestLegacyExternalStorage to fix unavailable storage on Android 10 (doesn't work on Android 11) -->
+     <!-- More info: https://stackoverflow.com/questions/63364476/requestlegacyexternalstorage-is-not-working-in-android-11-api-30 -->
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/AppUpdateChecker.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/AppUpdateChecker.java
+index c07a774..f646a4d 100644
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/AppUpdateChecker.java
++++ b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/AppUpdateChecker.java
+@@ -1,376 +1,79 @@
+ package com.liskovsoft.appupdatechecker2;
+ 
+ import android.content.Context;
+-import android.content.pm.PackageInfo;
+-import android.content.pm.PackageManager.NameNotFoundException;
+-import android.net.Uri;
+-import com.liskovsoft.appupdatechecker2.core.AppDownloader;
+-import com.liskovsoft.appupdatechecker2.core.AppDownloaderListener;
+-import com.liskovsoft.appupdatechecker2.core.AppVersionChecker;
+-import com.liskovsoft.appupdatechecker2.core.AppVersionCheckerListener;
+-import com.liskovsoft.appupdatechecker2.core.UpdateManifest;
+-import com.liskovsoft.appupdatechecker2.other.SettingsManager;
+-import com.liskovsoft.appupdatechecker2.other.downloadmanager.DownloadManager;
+-import com.liskovsoft.sharedutils.helpers.FileHelpers;
+-import com.liskovsoft.sharedutils.helpers.Helpers;
+-import com.liskovsoft.sharedutils.mylogger.Log;
+ 
+-import java.util.ArrayList;
+-import java.util.Arrays;
+-import java.util.List;
+-
+-public class AppUpdateChecker implements AppVersionCheckerListener, AppDownloaderListener {
+-    private static final String TAG = AppUpdateChecker.class.getSimpleName();
+-    private static final int MIN_APK_SIZE_BYTES = 1_000_000; // 1 MB
+-    // NEWTUBE(update-metered): an automatic check that found an update on a metered network looks
+-    // again after this long (the manifest is small), instead of after the full check interval.
+-    private static final long METERED_RECHECK_MS = 60 * 60 * 1_000L; // 1 hour
+-    private final Context mContext;
+-    private final AppVersionChecker mVersionChecker;
+-    private final AppDownloader mDownloader;
++/**
++ * Car build: the in-app updater is removed. This class keeps the public API the app calls, but it
++ * never reads an update manifest, downloads an APK or starts an installer: there is no network or
++ * install code left in this module. Updates come only as a rebuilt APK installed by hand.
++ */
++public class AppUpdateChecker {
+     private final AppUpdateCheckerListener mListener;
+-    private final SettingsManager mSettingsManager;
+-    private List<String> mChangeLog;
+-    private String mLatestVersionName;
+-    private int mLatestVersionNumber;
+-    // NEWTUBE(update-flow): what the last check found, for downloadUpdate() and the update screen
+-    private Uri[] mDownloadUris;
+-    private long mDownloadSize = -1;
+-    private boolean mDownloadOnCheck = true;
+-    // NEWTUBE(update-metered): the user asked (forceCheckForUpdates) during the check in flight - also
+-    // when their request was folded into an automatic check already running. Consumed by the result.
+-    // Only a user-initiated check may download the APK on a metered network.
+-    private volatile boolean mIsUserInitiated;
+ 
+     public AppUpdateChecker(Context context, AppUpdateCheckerListener listener) {
+-        this(context, listener, MIN_APK_SIZE_BYTES);
+-    }
+-
+-    public AppUpdateChecker(Context context, AppUpdateCheckerListener listener, int minApkSizeBytes) {
+-        Log.d(TAG, "Starting...");
+-
+-        FileHelpers.checkCachePermissions(context); // should be an Activity context
+-
+-        mContext = context.getApplicationContext();
+         mListener = listener;
+-        mVersionChecker = new AppVersionChecker(mContext, this);
+-        mDownloader = new AppDownloader(mContext, this, minApkSizeBytes);
+-        mSettingsManager = new SettingsManager(mContext);
+-
+-        // Cleanup the storage. I don't want to accidentally install old version.
+-        //FileHelpers.delete(mSettingsManager.getApkPath());
+     }
+ 
+-    /**
+-     * You normally shouldn't need to call this, as {@link #checkForUpdates(String[] versionListUrls)} checks it before doing any updates.
+-     *
+-     * @return true if the updater should check for updates
+-     */
+-    private boolean isStale() {
+-        if (mSettingsManager.getMinIntervalMs() < 0) {
+-            return false;
+-        }
+-
+-        return System.currentTimeMillis() - mSettingsManager.getLastCheckedMs() > mSettingsManager.getMinIntervalMs();
++    public AppUpdateChecker(Context context, AppUpdateCheckerListener listener, int minApkSizeBytes) {
++        this(context, listener);
+     }
+ 
+     public void checkForUpdates(String updateManifestUrl) {
+-        checkForUpdates(new String[]{updateManifestUrl});
++        reportDisabled();
+     }
+ 
+-    /**
+-     * Checks for updates if updates haven't been checked for recently and if checking is enabled.
+-     */
+     public void checkForUpdates(String[] updateManifestUrls) {
+-        if (isUpdateCheckEnabled() && isStale()) {
+-            checkForUpdatesInt(updateManifestUrls);
+-        } else {
+-            mListener.onUpdateError(new IllegalStateException(AppUpdateCheckerListener.UPDATE_CHECK_DISABLED));
+-        }
++        reportDisabled();
+     }
+ 
+     public void forceCheckForUpdates(String updateManifestUrl) {
+-        forceCheckForUpdates(new String[]{updateManifestUrl});
++        reportDisabled();
+     }
+ 
+     public void forceCheckForUpdates(String[] updateManifestUrls) {
+-        mIsUserInitiated = true;
+-        checkForUpdatesInt(updateManifestUrls);
++        reportDisabled();
+     }
+ 
+-    /**
+-     * NEWTUBE(update-flow): false = a check only reads the manifest and reports a newer version
+-     * through {@link AppUpdateCheckerListener#onUpdateAvailable}; the APK is fetched when the user
+-     * asks ({@link #downloadUpdate()}), with progress. true (the default) = the old behaviour: the
+-     * check downloads the APK first and reports it through onUpdateFound.
+-     */
+     public void setDownloadOnCheck(boolean downloadOnCheck) {
+-        mDownloadOnCheck = downloadOnCheck;
+     }
+ 
+-    /**
+-     * NEWTUBE(update-flow): downloads the version the last check found. Ends in
+-     * {@link AppUpdateCheckerListener#onUpdateFound} or {@link AppUpdateCheckerListener#onDownloadError}.
+-     */
+     public void downloadUpdate() {
+-        if (mDownloadUris == null || mDownloadUris.length == 0) {
+-            mListener.onDownloadError(new IllegalStateException("No update to download"));
+-            return;
+-        }
+-
+-        mDownloader.download(mDownloadUris, true);
+     }
+ 
+-    /** NEWTUBE(update-flow): stops {@link #downloadUpdate()}; it then ends in onDownloadError. */
+     public void cancelDownload() {
+-        mDownloader.cancel();
+     }
+ 
+     public boolean isDownloading() {
+-        return mDownloader.isInProgress();
++        return false;
+     }
+ 
+-    /**
+-     * NEWTUBE(update-flow): the APK an earlier download left behind, when it is still a complete
+-     * package of a version newer than the installed one - so a restarted app can offer Install
+-     * without the network. Parses the APK: call it when the answer is needed, not at startup.
+-     * The notes are the caller's to fill in. Null when there is none.
+-     */
+     public UpdateInfo getDownloadedUpdate() {
+-        int versionCode = mSettingsManager.getLatestVersionNumber();
+-        String path = mSettingsManager.getApkPath();
+-
+-        if (versionCode <= getInstalledVersionCode() || mDownloader.isInProgress() || !checkApk(path, versionCode)) {
+-            return null;
+-        }
+-
+-        return new UpdateInfo(mSettingsManager.getLatestVersionName(), versionCode, null, null, -1, path);
++        return null;
+     }
+ 
+-    /** NEWTUBE(update-flow): drops the downloaded APK once its version (or a newer one) is installed. */
+     public void discardInstalledUpdate() {
+-        String path = mSettingsManager.getApkPath();
+-
+-        if (path != null && !mDownloader.isInProgress()
+-                && mSettingsManager.getLatestVersionNumber() <= getInstalledVersionCode()) {
+-            FileHelpers.delete(path);
+-        }
+-    }
+-
+-    private void checkForUpdatesInt(String[] updateManifestUrls) {
+-        if (!checkPostponed()) {
+-            Uri[] uris = new Uri[updateManifestUrls.length];
+-
+-            for (int i = 0; i < updateManifestUrls.length; i++) {
+-                uris[i] = Uri.parse(updateManifestUrls[i]);
+-            }
+-
+-            checkForUpdatesInt(uris);
+-        }
+-    }
+-
+-    private void checkForUpdatesInt(Uri[] updateManifestUrls) {
+-        if (!checkPostponed()) {
+-            mVersionChecker.checkForUpdates(updateManifestUrls);
+-        }
+-    }
+-
+-    private boolean checkPostponed() {
+-        return false;
+-    }
+-
+-    @Override
+-    public void onManifestReceived(UpdateManifest manifest, Uri[] downloadUris) {
+-        // A successful manifest fetch/parse always reaches here (errors go to
+-        // onCheckError), so record the check time for BOTH branches — otherwise the
+-        // interval never throttles while an update is pending and we recheck every launch.
+-        mSettingsManager.setLastCheckedMs(System.currentTimeMillis());
+-
+-        boolean userInitiated = mIsUserInitiated;
+-        mIsUserInitiated = false;
+-
+-        int installedVersion = getInstalledVersionCode();
+-        List<ReleaseNotes> newReleases = manifest.newerThan(installedVersion);
+-        ReleaseNotes latest = manifest.latest();
+-        UpdateInfo info = new UpdateInfo(latest.versionName, latest.versionCode, newReleases,
+-                manifest.find(installedVersion), manifest.downloadSize, null);
+-
+-        if (!newReleases.isEmpty()) {
+-            if (downloadUris != null) {
+-                mChangeLog = flatten(newReleases);
+-                mLatestVersionName = latest.versionName;
+-                mLatestVersionNumber = latest.versionCode;
+-                mDownloadUris = downloadUris;
+-                mDownloadSize = manifest.downloadSize;
+-
+-                // Reuse the already-downloaded apk if it is a complete package for the
+-                // advertised version. isInProgress() guards against reading the file
+-                // while a concurrent download is writing to the same path.
+-                boolean apkReady = latest.versionCode == mSettingsManager.getLatestVersionNumber() &&
+-                        !mDownloader.isInProgress() &&
+-                        checkApk(mSettingsManager.getApkPath(), latest.versionCode);
+-
+-                if (!mDownloadOnCheck) {
+-                    mListener.onUpdateAvailable(apkReady ? info.withApkPath(mSettingsManager.getApkPath()) : info);
+-                } else if (apkReady) {
+-                    mListener.onUpdateFound(latest.versionName, mChangeLog, mSettingsManager.getApkPath());
+-                } else if (!userInitiated && DownloadManager.isActiveNetworkMetered(mContext)) {
+-                    // NEWTUBE(update-metered): the automatic check would pull a ~65 MB APK before the
+-                    // user agreed to anything. Defer it off the metered network; a user-initiated
+-                    // check still downloads right away.
+-                    deferMeteredDownload(latest.versionName);
+-                } else {
+-                    mDownloader.download(downloadUris, userInitiated);
+-                }
+-            }
+-        } else {
+-            // No update is needed. Remove old apks.
+-            FileHelpers.delete(mSettingsManager.getApkPath());
+-
+-            mListener.onUpToDate(info);
+-        }
+-    }
+-
+-    private static List<String> flatten(List<ReleaseNotes> releases) {
+-        List<String> lines = new ArrayList<>();
+-
+-        for (ReleaseNotes release : releases) {
+-            lines.addAll(release.lines);
+-        }
+-
+-        return lines;
+-    }
+-
+-    @SuppressWarnings("deprecation")
+-    private int getInstalledVersionCode() {
+-        try {
+-            return mContext.getPackageManager().getPackageInfo(mContext.getPackageName(), 0).versionCode;
+-        } catch (NameNotFoundException e) {
+-            return 0;
+-        }
+-    }
+-
+-    private void deferMeteredDownload(String latestVersionName) {
+-        long intervalMs = mSettingsManager.getMinIntervalMs();
+-
+-        if (intervalMs > METERED_RECHECK_MS) {
+-            // Stale again in METERED_RECHECK_MS rather than in a full interval
+-            mSettingsManager.setLastCheckedMs(System.currentTimeMillis() - intervalMs + METERED_RECHECK_MS);
+-        }
+-
+-        android.util.Log.d("NetPath", "update-download deferred reason=metered version=" + latestVersionName
+-                + " recheck-in=" + METERED_RECHECK_MS / 60_000 + "min");
+-        mListener.onUpdateError(new IllegalStateException(DownloadManager.METERED_MESSAGE));
+-    }
+-
+-    @Override
+-    public void onApkDownloaded(String path) {
+-        if (!checkApk(path, mLatestVersionNumber)) {
+-            // NEWTUBE(update-flow): used to return silently, leaving whoever asked waiting forever
+-            FileHelpers.delete(path);
+-            mListener.onDownloadError(new IllegalStateException("The downloaded file is not NewTube " + mLatestVersionName));
+-            return;
+-        }
+-
+-        mSettingsManager.setApkPath(path);
+-        mSettingsManager.setLatestVersionName(mLatestVersionName);
+-        mSettingsManager.setLatestVersionNumber(mLatestVersionNumber);
+-
+-        Log.d(TAG, "App update received. Apk path: " + path);
+-        Log.d(TAG, "App update received. Changelog: " + mChangeLog);
+-
+-        mListener.onUpdateFound(mLatestVersionName, mChangeLog, path);
+-    }
+-
+-    @Override
+-    public void onCheckError(Exception e) {
+-        // A definitive server answer (404 manifest = nothing published, malformed JSON) is
+-        // throttled like a completed check — without this an unpublished manifest re-fires the
+-        // GET on every splash. Connectivity-class failures don't stamp the clock: an offline or
+-        // flaky launch should retry on the next one. DownloadManager wraps transport exceptions
+-        // in IllegalStateException with the cause preserved, so walk the chain.
+-        if (!isConnectivityError(e)) {
+-            mSettingsManager.setLastCheckedMs(System.currentTimeMillis());
+-        }
+-        mIsUserInitiated = false;
+-        mListener.onUpdateError(e);
+-    }
+-
+-    private static boolean isConnectivityError(Throwable e) {
+-        while (e != null) {
+-            if (e instanceof java.net.SocketException
+-                    || e instanceof java.net.UnknownHostException
+-                    || e instanceof java.io.InterruptedIOException
+-                    || e instanceof javax.net.ssl.SSLException) {
+-                return true;
+-            }
+-            e = e.getCause();
+-        }
+-        return false;
+-    }
+-
+-    @Override
+-    public void onDownloadError(Exception e) {
+-        mListener.onDownloadError(e);
+-    }
+-
+-    @Override
+-    public void onDownloadProgress(long bytes, long total) {
+-        mListener.onDownloadProgress(bytes, total > 0 ? total : mDownloadSize);
+-    }
+-
+-    @Override
+-    public void processDownloadUrls(Uri[] downloadUrls) {
+-        String preferredHost = getPreferredHost();
+-
+-        if (preferredHost == null) {
+-            return;
+-        }
+-
+-        Arrays.sort(downloadUrls, ((o1, o2) -> {
+-            boolean firstMatch = o1 != null && Helpers.equals(preferredHost, o1.getHost());
+-            boolean secondMatch = o2 != null && Helpers.equals(preferredHost, o2.getHost());
+-
+-            return firstMatch == secondMatch ? 0 : firstMatch ? -1 : 1;
+-        }));
+     }
+ 
+     public void installUpdate() {
+-        Helpers.installPackage(mContext, mSettingsManager.getApkPath());
+     }
+ 
+     public boolean isUpdateCheckEnabled() {
+-        return mSettingsManager.getMinIntervalMs() > 0;
++        return false;
+     }
+ 
+     public void setUpdateCheckEnabled(boolean enable) {
+-        mSettingsManager.setMinIntervalMs(enable ? SettingsManager.CHECK_INTERVAL_DEFAULT_MS : -1);
+     }
+ 
+     public String getPreferredHost() {
+-        return mSettingsManager.getPreferredHost();
++        return null;
+     }
+ 
+     public void setPreferredHost(String host) {
+-        mSettingsManager.setPreferredHost(host);
+     }
+ 
+-    /**
+-     * Verifies the cached apk is a complete, parseable package for this app at the
+-     * expected version. A truncated/partial download makes getPackageArchiveInfo()
+-     * return null, so a non-null result for our package at the advertised versionCode
+-     * proves the apk is fully downloaded and current — no time-based freshness
+-     * heuristic is needed (which used to force a full re-download every 15 minutes).
+-     */
+-    @SuppressWarnings("deprecation")
+-    private boolean checkApk(String path, int expectedVersionNumber) {
+-        if (path == null) {
+-            return false;
++    private void reportDisabled() {
++        if (mListener != null) {
++            mListener.onUpdateError(new IllegalStateException(AppUpdateCheckerListener.UPDATE_CHECK_DISABLED));
+         }
+-
+-        PackageInfo archInfo = mContext.getPackageManager().getPackageArchiveInfo(path, 0);
+-        return archInfo != null
+-                && mContext.getPackageName().equals(archInfo.packageName)
+-                && archInfo.versionCode == expectedVersionNumber;
+     }
+ }
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppDownloader.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppDownloader.java
+deleted file mode 100644
+index 09f4727..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppDownloader.java
++++ /dev/null
+@@ -1,222 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.core;
+-
+-import android.content.Context;
+-import android.net.Uri;
+-import android.os.AsyncTask;
+-import android.os.Handler;
+-import android.os.Looper;
+-import android.os.SystemClock;
+-import android.util.Log;
+-import android.webkit.URLUtil;
+-import com.liskovsoft.appupdatechecker2.other.downloadmanager.DownloadManager;
+-import com.liskovsoft.appupdatechecker2.other.downloadmanager.DownloadManager.MyRequest;
+-import com.liskovsoft.sharedutils.helpers.FileHelpers;
+-
+-import java.io.File;
+-import java.util.concurrent.CancellationException;
+-import java.util.concurrent.atomic.AtomicBoolean;
+-
+-/**
+- * Usage:
+- * <pre>
+- *   downloader = new AppDownloader(ctx, listener);
+- *   downloader.download(new String[]{"http://serverurl/appfile.apk"});
+- * </pre>
+- */
+-public class AppDownloader {
+-    private static final String TAG = AppDownloader.class.getSimpleName();
+-    private static final String CURRENT_APK = "update.apk";
+-    // NEWTUBE(update-flow): progress reaches the listener at most this often (and once at the end)
+-    private static final long PROGRESS_INTERVAL_MS = 200;
+-    // NEWTUBE(update-stall): process-wide - every instance writes the same cache file, and without the
+-    // old 60 s cap a download can outlive the presenter that started it (exit + manual re-check).
+-    private static final AtomicBoolean sInProgress = new AtomicBoolean();
+-    private final Context mContext;
+-    private final AppDownloaderListener mListener;
+-    private final int mMinApkSizeBytes;
+-    private AppDownloadTask mDownloadTask;
+-    private volatile boolean mAllowMetered = true;
+-    private volatile MyRequest mActiveRequest;
+-    private volatile boolean mCancelled;
+-    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+-
+-    public AppDownloader(Context context, AppDownloaderListener listener, int minApkSizeBytes) {
+-        mContext = context;
+-        mListener = listener;
+-        mMinApkSizeBytes = minApkSizeBytes;
+-    }
+-
+-    /**
+-     * Uses first available url in the list.
+-     */
+-    public void download(Uri[] downloadUris) {
+-        download(downloadUris, true);
+-    }
+-
+-    /**
+-     * Uses first available url in the list.
+-     * @param allowMetered NEWTUBE(update-metered): false for a download the user didn't ask for - it
+-     *                     won't start, and stops, while the active network is metered
+-     */
+-    public void download(Uri[] downloadUris, boolean allowMetered) {
+-        if (mDownloadTask != null) {
+-            // Ours is still running and reports to the same listener
+-            if (allowMetered) {
+-                upgradeToUserInitiated();
+-            }
+-            Log.e(TAG, "Another downloading in progress. Canceling...");
+-            return;
+-        }
+-
+-        if (!sInProgress.compareAndSet(false, true)) {
+-            // Another instance is writing the same file. Answer, so a user-initiated check doesn't hang.
+-            Log.e(TAG, "Another downloading in progress (other instance). Canceling...");
+-            mListener.onDownloadError(new IllegalStateException("Another update download is in progress"));
+-            return;
+-        }
+-
+-        mAllowMetered = allowMetered;
+-        mCancelled = false;
+-        mDownloadTask = new AppDownloadTask();
+-        // NEWTUBE(update-stall): off the SERIAL AsyncTask executor - a slow download may now take
+-        // minutes, and the version check's own AsyncTask would queue behind it on the serial one.
+-        mDownloadTask.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, downloadUris);
+-    }
+-
+-    /**
+-     * NEWTUBE(update-flow): stops this instance's download - the transfer is aborted at once, not at
+-     * the next read timeout. The task then ends in onDownloadError with a CancellationException.
+-     */
+-    public void cancel() {
+-        if (mDownloadTask == null) {
+-            return;
+-        }
+-
+-        mCancelled = true;
+-        MyRequest request = mActiveRequest;
+-        if (request != null) {
+-            request.cancel();
+-        }
+-    }
+-
+-    private void upgradeToUserInitiated() {
+-        mAllowMetered = true;
+-        MyRequest request = mActiveRequest;
+-        if (request != null) {
+-            request.setAllowMetered(true);
+-        }
+-    }
+-
+-    private class AppDownloadTask extends AsyncTask<Uri[],Void,String> {
+-        @Override
+-        protected String doInBackground(Uri[]... args) {
+-            Uri[] uris = args[0];
+-
+-            String path = null;
+-            for (Uri uri : uris) {
+-                if (mCancelled) {
+-                    break;
+-                }
+-
+-                if (URLUtil.isValidUrl(uri.toString())) {
+-                    path = downloadPackage(uri.toString());
+-                    if (path != null)
+-                        break;
+-                }
+-            }
+-
+-            return path;
+-        }
+-
+-        @Override
+-        protected void onPostExecute(String path) {
+-            // Idle before the listener runs: its answer can start the next download ("Try again")
+-            mActiveRequest = null;
+-            mDownloadTask = null;
+-            sInProgress.set(false);
+-
+-            if (path != null && !mCancelled) {
+-                mListener.onApkDownloaded(path);
+-            } else if (mCancelled) {
+-                if (path != null) {
+-                    FileHelpers.delete(path);
+-                }
+-                mListener.onDownloadError(new CancellationException("Update download cancelled"));
+-            } else {
+-                String msg = "Error while download. Install path is null";
+-                Log.e(TAG, msg);
+-                mListener.onDownloadError(new IllegalStateException(msg));
+-            }
+-        }
+-
+-        private String downloadPackage(String uri) {
+-            File cacheDir = FileHelpers.getCacheDir(mContext);
+-            if (cacheDir == null) {
+-                return null;
+-            }
+-            File outputFile = new File(cacheDir, CURRENT_APK);
+-            String path = null;
+-            try {
+-                DownloadManager manager = new DownloadManager(mContext);
+-                MyRequest request = new MyRequest(Uri.parse(uri));
+-                request.setDestinationUri(Uri.fromFile(outputFile));
+-                request.setAllowMetered(mAllowMetered);
+-                request.setProgressListener(new ThrottledProgress());
+-                mActiveRequest = request;
+-                if (mCancelled) {
+-                    request.cancel(); // cancel() ran before there was a request to stop
+-                }
+-                try {
+-                    long id = manager.enqueue(request);
+-                    int size = manager.getSizeForDownloadedFile(id);
+-                    Uri destination = manager.getUriForDownloadedFile(id);
+-
+-                    if (destination != null) {
+-                        // It could be a web page instead of apk
+-                        if (size > mMinApkSizeBytes) {
+-                            path = destination.getPath();
+-                        } else { // do cleanup
+-                            FileHelpers.delete(destination.getPath());
+-                        }
+-                    }
+-                } catch (IllegalStateException ex) { // 403 or something else
+-                    Log.d(TAG, ex.toString());
+-                    // NEWTUBE(update-stall): a transfer that died mid-file (read timeout, reset) left a
+-                    // partial APK behind; nothing can resume it, so don't keep it around.
+-                    FileHelpers.delete(outputFile.getPath());
+-                }
+-            } catch (IllegalStateException ex) { // CANNOT OBTAIN WRITE PERMISSIONS
+-                Log.e(TAG, ex.getMessage(), ex);
+-            }
+-            return path;
+-        }
+-    }
+-
+-    /** Hands transfer progress to the listener on the main thread, a few times a second. */
+-    private class ThrottledProgress implements DownloadManager.ProgressListener {
+-        private long mLastMs;
+-
+-        @Override
+-        public void update(long bytesRead, long contentLength, boolean done) {
+-            long nowMs = SystemClock.uptimeMillis();
+-
+-            if (!done && nowMs - mLastMs < PROGRESS_INTERVAL_MS) {
+-                return;
+-            }
+-
+-            mLastMs = nowMs;
+-            mMainHandler.post(() -> {
+-                if (!mCancelled) {
+-                    mListener.onDownloadProgress(bytesRead, contentLength);
+-                }
+-            });
+-        }
+-    }
+-
+-    /**
+-     * Process-wide: true while any instance is writing the update file.
+-     */
+-    public boolean isInProgress() {
+-        return sInProgress.get();
+-    }
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppDownloaderListener.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppDownloaderListener.java
+deleted file mode 100644
+index ff57e3d..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppDownloaderListener.java
++++ /dev/null
+@@ -1,13 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.core;
+-
+-public interface AppDownloaderListener {
+-    void onApkDownloaded(String path);
+-    void onDownloadError(Exception e);
+-
+-    /**
+-     * NEWTUBE(update-flow): on the main thread, a few times a second.
+-     * @param total bytes, or -1 when the server didn't say
+-     */
+-    default void onDownloadProgress(long bytes, long total) {
+-    }
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppVersionChecker.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppVersionChecker.java
+deleted file mode 100644
+index 85f9464..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppVersionChecker.java
++++ /dev/null
+@@ -1,220 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.core;
+-
+-import android.content.Context;
+-import android.content.Intent;
+-import android.content.pm.PackageManager.NameNotFoundException;
+-import android.net.Uri;
+-import android.os.AsyncTask;
+-
+-import com.liskovsoft.appupdatechecker2.other.downloadmanager.DownloadManager;
+-import com.liskovsoft.appupdatechecker2.other.downloadmanager.DownloadManager.MyRequest;
+-import com.liskovsoft.sharedutils.helpers.DeviceHelpers;
+-import com.liskovsoft.sharedutils.locale.LocaleUtility;
+-import com.liskovsoft.sharedutils.mylogger.Log;
+-
+-import org.json.JSONException;
+-import org.json.JSONObject;
+-
+-import java.io.InputStream;
+-
+-import com.liskovsoft.appupdatechecker2.utils.StreamUtils;
+-
+-/**
+- * A fairly simple non-Market app update checker. Give it a URL pointing to a JSON file
+- * and it will compare its version (from the manifest file) to the versions listed in the JSON.
+- * If there are newer version(s), it will provide the changelog between the installed version
+- * and the latest version. The updater checks against the versionCode, but displays the versionName.
+- *
+- * While you can create your own OnAppUpdateListener to listen for new updates, OnUpdateDialog is
+- * a handy implementation that displays a Dialog with a bulleted list and a button to do the upgrade.
+- *
+- * The JSON format looks like this:
+- * <pre>
+- * {
+- * "package": {
+- * "downloadUrl": "http://locast.mit.edu/connects/lcc.apk"
+- * },
+- *
+- * "1.4.3": {
+- * "versionCode": 6,
+- * "changelog": ["New automatic update checker", "Improved template interactions"]
+- * "changelog_ru": ["Новая система проверки оьновлений", "Улучшенное взаимодействие шаблонов"]
+- * },
+- * "1.4.2": {
+- * "versionCode": 5,
+- * "changelog": ["fixed crash when saving cast"]
+- * }
+- * }
+- * </pre>
+- *
+- * @author <a href="mailto:spomeroy@mit.edu">Steve Pomeroy</a>
+- */
+-public class AppVersionChecker {
+-    private final static String TAG = AppVersionChecker.class.getSimpleName();
+-    private int mCurrentAppVersion;
+-    private JSONObject mVersionInfo;
+-    private final Context mContext;
+-    private boolean mInProgress;
+-    private final AppVersionCheckerListener mListener;
+-
+-    @SuppressWarnings("deprecation")
+-    public AppVersionChecker(Context context, AppVersionCheckerListener listener) {
+-        mContext = context;
+-        mListener = listener;
+-
+-        try {
+-            mCurrentAppVersion = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionCode;
+-        } catch (final NameNotFoundException e) {
+-            String msg = "Cannot get version for self!";
+-            Log.e(TAG, msg);
+-            mListener.onCheckError(new IllegalStateException(msg));
+-        }
+-    }
+-
+-    /**
+-     * Checks for updates regardless of when the last check happened or if checking for updates is enabled.<br/>
+-     * URL pointing to a JSON file with the update list <br/>
+-     * @param versionListUrls url array, tests url by access, first worked is used
+-     */
+-    public void checkForUpdates(Uri[] versionListUrls) {
+-        Log.d(TAG, "Checking for updates...");
+-
+-        if (mInProgress) {
+-            Log.e(TAG, "Another update is running. Cancelling...");
+-            return;
+-        }
+-
+-        if (versionListUrls == null || versionListUrls.length == 0) {
+-            Log.w(TAG, "Supplied url update list is null or empty");
+-        } else if (mJsonUpdateTask == null) {
+-            mListener.processDownloadUrls(versionListUrls);
+-
+-            mJsonUpdateTask = new GetVersionJsonTask();
+-            // NEWTUBE(update-flow): off the app-wide SERIAL executor - the user is watching
+-            // "Checking for updates...", and any AsyncTask queued ahead would hold it up.
+-            mJsonUpdateTask.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, versionListUrls);
+-        } else {
+-            // NEWTUBE(update-flow): the check already running answers the same listener. Reporting an
+-            // error here showed "Couldn't check" to a user who opened the update screen while the
+-            // launch check was still starting, and stamped the throttle clock as if one had failed.
+-            Log.d(TAG, "checkForUpdates() called while already checking for updates. Ignoring...");
+-        }
+-    }
+-
+-    private void triggerFromJson(JSONObject jo) throws JSONException {
+-        // NEWTUBE(update-flow): parsing lives in UpdateManifest (pure Java, unit-tested); the
+-        // listener decides what's newer, and gets every version's notes rather than one flat list.
+-        UpdateManifest manifest = UpdateManifest.parse(jo, DeviceHelpers.getPrimaryAbi(), LocaleUtility.getCurrentLanguage(mContext));
+-        mVersionInfo = manifest.packageInfo;
+-
+-        final Uri[] downloadUrls = new Uri[manifest.downloadUrls.size()];
+-
+-        for (int i = 0; i < downloadUrls.length; i++) {
+-            downloadUrls[i] = Uri.parse(manifest.downloadUrls.get(i));
+-        }
+-
+-        mListener.processDownloadUrls(downloadUrls);
+-
+-        if (mCurrentAppVersion >= manifest.latest().versionCode) {
+-            Log.d(TAG, "We're at (or past) the latest version (" + mCurrentAppVersion + ")");
+-        }
+-
+-        mListener.onManifestReceived(manifest, downloadUrls);
+-    }
+-
+-    private class VersionCheckException extends Exception {
+-        private static final long serialVersionUID = 397593559982487816L;
+-
+-        public VersionCheckException(String msg) {
+-            super(msg);
+-        }
+-    }
+-
+-    /**
+-     * Send off an intent to start the download of the app.
+-     */
+-    public void startUpgrade() {
+-        try {
+-            final Uri downloadUri = Uri.parse(mVersionInfo.getString("downloadUrl"));
+-            mContext.startActivity(new Intent(Intent.ACTION_VIEW, downloadUri));
+-        } catch (final JSONException e) {
+-            e.printStackTrace();
+-        }
+-    }
+-
+-    private GetVersionJsonTask mJsonUpdateTask;
+-
+-    private class GetVersionJsonTask extends AsyncTask<Uri[], Integer, JSONObject> {
+-        private Exception mLastException;
+-
+-        @Override
+-        protected void onProgressUpdate(Integer... values) {
+-            Log.d(TAG, "update check progress: " + values[0]);
+-            super.onProgressUpdate(values);
+-        }
+-
+-        @Override
+-        protected JSONObject doInBackground(Uri[]... params) {
+-            mInProgress = true;
+-            publishProgress(0);
+-
+-            final Uri[] urls = params[0];
+-            JSONObject jo = null;
+-
+-            publishProgress(50);
+-
+-            for (Uri url : urls) {
+-                jo = getJSON(url);
+-                if (jo != null)
+-                    break;
+-            }
+-
+-            return jo;
+-        }
+-
+-        private JSONObject getJSON(Uri urlStr) {
+-            JSONObject jo = null;
+-            try {
+-                DownloadManager manager = new DownloadManager(mContext);
+-                MyRequest request = new MyRequest(urlStr);
+-                long reqId = manager.enqueue(request);
+-
+-                InputStream content = manager.getStreamForDownloadedFile(reqId);
+-                jo = new JSONObject(StreamUtils.inputStreamToString(content));
+-            } catch (final Exception ex) {
+-                // IllegalStateException | IllegalArgumentException | JSONException | SocketTimeoutException |
+-                // SocketException | StreamResetException | SSLException | ProtocolException
+-                Log.e(TAG, ex.getMessage(), ex);
+-                mLastException = ex;
+-            } finally {
+-                publishProgress(100);
+-            }
+-
+-            return jo;
+-        }
+-
+-        @Override
+-        protected void onPostExecute(JSONObject result) {
+-            // NEWTUBE(update-flow): idle before the listener runs - its answer can start the next
+-            // check ("Try again"), which used to be refused as "already checking".
+-            mInProgress = false;
+-            mJsonUpdateTask = null;
+-
+-            if (result != null) {
+-                try {
+-                    triggerFromJson(result);
+-                } catch (final JSONException e) {
+-                    String msg = "Error in JSON version file.";
+-                    Log.e(TAG, msg, e);
+-                    mListener.onCheckError(new IllegalStateException(msg));
+-                }
+-            } else {
+-                mListener.onCheckError(mLastException != null ? mLastException : new Exception("Unknown error. JSON content is null"));
+-            }
+-        }
+-    }
+-
+-    public boolean isInProgress() {
+-        return mInProgress;
+-    }
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppVersionCheckerListener.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppVersionCheckerListener.java
+deleted file mode 100644
+index 605e898..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/AppVersionCheckerListener.java
++++ /dev/null
+@@ -1,13 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.core;
+-
+-import android.net.Uri;
+-
+-public interface AppVersionCheckerListener {
+-	/**
+-	 * NEWTUBE(update-flow): the whole parsed manifest (it used to be only the changelog newer than the
+-	 * installed version, flattened), so the update screen can show every version's notes separately.
+-	 */
+-	void onManifestReceived(UpdateManifest manifest, Uri[] downloadUris);
+-	void onCheckError(Exception e);
+-	void processDownloadUrls(Uri[] downloadUrls);
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/UpdateManifest.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/UpdateManifest.java
+deleted file mode 100644
+index 9f02562..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/core/UpdateManifest.java
++++ /dev/null
+@@ -1,126 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.core;
+-
+-import com.liskovsoft.appupdatechecker2.ReleaseNotes;
+-
+-import org.json.JSONArray;
+-import org.json.JSONException;
+-import org.json.JSONObject;
+-
+-import java.util.ArrayList;
+-import java.util.Collections;
+-import java.util.Iterator;
+-import java.util.List;
+-
+-/**
+- * NEWTUBE(update-flow): the update manifest, parsed without touching Android APIs (so it can be
+- * unit-tested). Format - see {@link AppVersionChecker}: a "package" object with the download links
+- * ("downloadUrlList_&lt;abi&gt;", "downloadUrlList" or "downloadUrl") and, optionally, the size in
+- * bytes of the file each list points to ("downloadSize_&lt;abi&gt;", "downloadSize"); then one
+- * object per version name with its "versionCode" and "changelog" / "changelog_&lt;language&gt;".
+- * Every top-level key other than "package" is read as a version, so new fields go inside "package".
+- */
+-public final class UpdateManifest {
+-    private static final String PACKAGE = "package";
+-    public final JSONObject packageInfo;
+-    /** Every listed version, newest first. Never empty. */
+-    public final List<ReleaseNotes> releases;
+-    public final List<String> downloadUrls;
+-    /** Bytes of the file {@link #downloadUrls} point to, or -1 when the manifest doesn't say. */
+-    public final long downloadSize;
+-
+-    private UpdateManifest(JSONObject packageInfo, List<ReleaseNotes> releases, List<String> downloadUrls, long downloadSize) {
+-        this.packageInfo = packageInfo;
+-        this.releases = Collections.unmodifiableList(releases);
+-        this.downloadUrls = Collections.unmodifiableList(downloadUrls);
+-        this.downloadSize = downloadSize;
+-    }
+-
+-    /**
+-     * @param abi the device's primary ABI (its own download list wins over the universal one)
+-     * @param language changelog language code; English when the manifest has no list in it
+-     */
+-    public static UpdateManifest parse(JSONObject jo, String abi, String language) throws JSONException {
+-        JSONObject packageInfo = jo.getJSONObject(PACKAGE);
+-        List<ReleaseNotes> releases = new ArrayList<>();
+-
+-        for (Iterator<String> keys = jo.keys(); keys.hasNext(); ) {
+-            String versionName = keys.next();
+-            if (PACKAGE.equals(versionName)) {
+-                continue;
+-            }
+-
+-            JSONObject versionInfo = jo.getJSONObject(versionName);
+-            JSONArray changelog = versionInfo.optJSONArray("changelog_" + language);
+-            if (changelog == null) {
+-                changelog = versionInfo.optJSONArray("changelog");
+-            }
+-
+-            releases.add(new ReleaseNotes(versionName, versionInfo.getInt("versionCode"), toStrings(changelog)));
+-        }
+-
+-        if (releases.isEmpty()) {
+-            throw new JSONException("No versions in the update manifest");
+-        }
+-
+-        Collections.sort(releases, (first, second) -> Integer.compare(second.versionCode, first.versionCode));
+-
+-        String abiList = "downloadUrlList_" + abi;
+-        List<String> downloadUrls;
+-        long downloadSize;
+-
+-        if (packageInfo.has(abiList)) {
+-            downloadUrls = toStrings(packageInfo.getJSONArray(abiList));
+-            downloadSize = packageInfo.optLong("downloadSize_" + abi, -1);
+-        } else if (packageInfo.has("downloadUrlList")) {
+-            downloadUrls = toStrings(packageInfo.getJSONArray("downloadUrlList"));
+-            downloadSize = packageInfo.optLong("downloadSize", -1);
+-        } else {
+-            downloadUrls = Collections.singletonList(packageInfo.getString("downloadUrl"));
+-            downloadSize = packageInfo.optLong("downloadSize", -1);
+-        }
+-
+-        return new UpdateManifest(packageInfo, releases, downloadUrls, downloadSize > 0 ? downloadSize : -1);
+-    }
+-
+-    public ReleaseNotes latest() {
+-        return releases.get(0);
+-    }
+-
+-    /** The versions newer than {@code versionCode}, newest first. */
+-    public List<ReleaseNotes> newerThan(int versionCode) {
+-        List<ReleaseNotes> result = new ArrayList<>();
+-
+-        for (ReleaseNotes release : releases) {
+-            if (release.versionCode > versionCode) {
+-                result.add(release);
+-            }
+-        }
+-
+-        return result;
+-    }
+-
+-    /** The entry for {@code versionCode}, or null when the manifest no longer lists it. */
+-    public ReleaseNotes find(int versionCode) {
+-        for (ReleaseNotes release : releases) {
+-            if (release.versionCode == versionCode) {
+-                return release;
+-            }
+-        }
+-
+-        return null;
+-    }
+-
+-    private static List<String> toStrings(JSONArray array) throws JSONException {
+-        List<String> result = new ArrayList<>();
+-
+-        if (array == null) {
+-            return result;
+-        }
+-
+-        for (int i = 0; i < array.length(); i++) {
+-            result.add(array.getString(i));
+-        }
+-
+-        return result;
+-    }
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/SettingsManager.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/SettingsManager.java
+deleted file mode 100644
+index 110c21f..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/SettingsManager.java
++++ /dev/null
+@@ -1,97 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.other;
+-
+-import android.content.Context;
+-import android.content.SharedPreferences;
+-import com.liskovsoft.sharedutils.mylogger.Log;
+-
+-public class SettingsManager {
+-    public static final long CHECK_INTERVAL_DEFAULT_MS = 12 * 60 * 60 * 1_000L; // 12 hours
+-    // Older builds persisted this literal default into the interval pref whenever the
+-    // user toggled update checks on; it is migrated to the current default on read.
+-    private static final long LEGACY_CHECK_INTERVAL_DEFAULT_MS = 60 * 1_000; // 60 seconds
+-    private static final String TAG = SettingsManager.class.getSimpleName();
+-    private static final String SHARED_PREFERENCES_NAME = "com.liskovsoft.appupdatechecker2.preferences";
+-    private static final String PREF_CHECK_INTERVAL_MS = "check_interval_ms";
+-    private static final String PREF_LAST_CHECKED_MS = "last_checked_ms";
+-    private static final String PREF_APK_PATH = "apk_path";
+-    private static final String PREF_LATEST_VERSION_NAME = "latest_version_name";
+-    private static final String PREF_LATEST_VERSION_NUMBER = "latest_version_number";
+-    private static final String PREF_MAIN_HOST = "main_host";
+-    private final Context mContext;
+-    private final SharedPreferences mPrefs;
+-
+-    public SettingsManager(Context context) {
+-        Log.d(TAG, "Starting...");
+-
+-        mContext = context.getApplicationContext();
+-
+-        mPrefs = context.getSharedPreferences(SHARED_PREFERENCES_NAME, Context.MODE_PRIVATE);
+-
+-        // defaults are kept in the preference file for ease of tweaking
+-        //android.preference.PreferenceManager.setDefaultValues(context, SHARED_PREFERENCES_NAME, Context.MODE_PRIVATE, R.xml.upd_prefs, true);
+-    }
+-
+-    public long getLastCheckedMs() {
+-        // Do not store as var cause object not persistent in memory!
+-        return mPrefs.getLong(PREF_LAST_CHECKED_MS, 0);
+-    }
+-
+-    public void setLastCheckedMs(long milliseconds) {
+-        mPrefs.edit().putLong(PREF_LAST_CHECKED_MS, milliseconds).apply();
+-    }
+-
+-    public String getApkPath() {
+-        return mPrefs.getString(PREF_APK_PATH, null);
+-    }
+-
+-    public void setApkPath(String path) {
+-        mPrefs.edit().putString(PREF_APK_PATH, path).apply();
+-    }
+-
+-    public String getLatestVersionName() {
+-        return mPrefs.getString(PREF_LATEST_VERSION_NAME, null);
+-    }
+-
+-    public void setLatestVersionName(String lastVersionName) {
+-        mPrefs.edit().putString(PREF_LATEST_VERSION_NAME, lastVersionName).apply();
+-    }
+-
+-    public int getLatestVersionNumber() {
+-        return mPrefs.getInt(PREF_LATEST_VERSION_NUMBER, 0);
+-    }
+-
+-    public void setLatestVersionNumber(int latestVersionNumber) {
+-        mPrefs.edit().putInt(PREF_LATEST_VERSION_NUMBER, latestVersionNumber).apply();
+-    }
+-
+-    public long getMinIntervalMs() {
+-        String interval = mPrefs.getString(PREF_CHECK_INTERVAL_MS, null);
+-
+-        if (interval == null) {
+-            return CHECK_INTERVAL_DEFAULT_MS;
+-        }
+-
+-        long value = Long.parseLong(interval);
+-
+-        // One-shot migration: rewrite the stale 60s default so the interval actually
+-        // throttles. Disabled (negative) and any custom value are left untouched.
+-        if (value == LEGACY_CHECK_INTERVAL_DEFAULT_MS) {
+-            setMinIntervalMs(CHECK_INTERVAL_DEFAULT_MS);
+-            return CHECK_INTERVAL_DEFAULT_MS;
+-        }
+-
+-        return value;
+-    }
+-
+-    public void setMinIntervalMs(long milliseconds) {
+-        mPrefs.edit().putString(PREF_CHECK_INTERVAL_MS, String.valueOf(milliseconds)).apply();
+-    }
+-
+-    public void setPreferredHost(String host) {
+-        mPrefs.edit().putString(PREF_MAIN_HOST, host).apply();
+-    }
+-
+-    public String getPreferredHost() {
+-        return mPrefs.getString(PREF_MAIN_HOST, null);
+-    }
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadListener.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadListener.java
+deleted file mode 100644
+index 4fe07b0..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadListener.java
++++ /dev/null
+@@ -1,144 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.other.downloadmanager;
+-
+-import android.app.DownloadManager;
+-import android.content.Context;
+-import android.content.Intent;
+-import android.database.Cursor;
+-import android.net.Uri;
+-import android.os.AsyncTask;
+-import android.os.Environment;
+-import android.provider.OpenableColumns;
+-import android.util.Log;
+-import android.webkit.URLUtil;
+-import android.widget.Toast;
+-
+-import java.io.IOException;
+-import java.net.HttpURLConnection;
+-import java.net.MalformedURLException;
+-import java.net.URL;
+-
+-public class DownloadListener {
+-    private final Context mContext;
+-
+-    public DownloadListener(Context ctx) {
+-        mContext = ctx;
+-    }
+-
+-    public void downloadFile(final String uriStr) {
+-        new GetFileInfo(new GetFileInfoListener() {
+-            @Override
+-            public void onTaskCompleted(String fileName) {
+-                enqueueFile(uriStr, fileName);
+-                showProgress();
+-            }
+-        }).execute(uriStr);
+-    }
+-
+-    private void showProgress() {
+-        Intent intent = new Intent();
+-        intent.setAction(DownloadManager.ACTION_VIEW_DOWNLOADS);
+-        mContext.startActivity(intent);
+-    }
+-
+-    private void enqueueFile(String uriStr, String fileName) {
+-        Log.d(this.getClass().getName(), "trying to run external download manager on " + uriStr);
+-
+-        Uri uri = Uri.parse(uriStr);
+-        DownloadManager.Request r = new DownloadManager.Request(uri);
+-
+-        // This put the download in the same Download dir the browser uses
+-        if (fileName == null)
+-            fileName = getFileName(uri);
+-        r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+-
+-        // When downloading music and videos they will be listed in the player
+-        // (Seems to be available since Honeycomb only)
+-        r.allowScanningByMediaScanner();
+-
+-        // Notify user when download is completed
+-        // (Seems to be available since Honeycomb only)
+-        r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+-
+-        // Start download
+-        DownloadManager dm = (DownloadManager) mContext.getSystemService(Context.DOWNLOAD_SERVICE);
+-        dm.enqueue(r);
+-
+-        Toast.makeText(mContext, "Starting download: " + fileName, Toast.LENGTH_LONG).show();
+-    }
+-
+-    private String getFileName(Uri uri) {
+-        String result = null;
+-        if (uri.getScheme().equals("content")) {
+-            Cursor cursor = mContext.getContentResolver().query(uri, null, null, null, null);
+-            try {
+-                if (cursor != null && cursor.moveToFirst()) {
+-                    int columnIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+-                    if (columnIndex != -1) {
+-                        result = cursor.getString(columnIndex);
+-                    }
+-                }
+-            } finally {
+-                if (cursor != null) {
+-                    cursor.close();
+-                }
+-            }
+-        }
+-        if (result == null) {
+-            result = uri.getPath();
+-            int cut = result.lastIndexOf('/');
+-            if (cut != -1) {
+-                result = result.substring(cut + 1);
+-            }
+-        }
+-        return result;
+-    }
+-
+-    public interface GetFileInfoListener {
+-        void onTaskCompleted(String result);
+-    }
+-
+-    static class GetFileInfo extends AsyncTask<String, Integer, String>
+-    {
+-
+-        private final GetFileInfoListener mListener;
+-
+-        public GetFileInfo(GetFileInfoListener listener) {
+-            mListener = listener;
+-        }
+-
+-        protected String doInBackground(String... urls)
+-        {
+-            URL url;
+-            String filename = null;
+-            try {
+-                url = new URL(urls[0]);
+-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+-                conn.connect();
+-                conn.setInstanceFollowRedirects(false);
+-
+-                String depo = conn.getHeaderField("Content-Disposition");
+-
+-                if (depo != null)
+-                    filename = depo.replaceFirst("(?i)^.*filename=\"?([^\"]+)\"?.*$", "$1");
+-                else
+-                    filename = URLUtil.guessFileName(urls[0], null, null);
+-            } catch (MalformedURLException e1) {
+-                e1.printStackTrace();
+-            } catch (IOException e) {
+-            }
+-            return filename;
+-        }
+-
+-        @Override
+-        protected void onPreExecute() {
+-            super.onPreExecute();
+-        }
+-        @Override
+-        protected void onPostExecute(String result) {
+-            super.onPostExecute(result);
+-            if (mListener != null)
+-                mListener.onTaskCompleted(result);
+-        }
+-    }
+-
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadManager.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadManager.java
+deleted file mode 100644
+index fcd2e7b..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadManager.java
++++ /dev/null
+@@ -1,559 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.other.downloadmanager;
+-
+-import android.content.Context;
+-import android.net.ConnectivityManager;
+-import android.net.NetworkInfo;
+-import android.net.Uri;
+-import android.os.SystemClock;
+-import com.liskovsoft.sharedutils.helpers.FileHelpers;
+-import com.liskovsoft.sharedutils.helpers.MessageHelpers;
+-import com.liskovsoft.sharedutils.mylogger.Log;
+-import com.liskovsoft.sharedutils.okhttp.OkHttpManager;
+-import okhttp3.Call;
+-import okhttp3.Headers;
+-import okhttp3.Interceptor;
+-import okhttp3.MediaType;
+-import okhttp3.OkHttpClient;
+-import okhttp3.OkHttpClient.Builder;
+-import okhttp3.Request;
+-import okhttp3.Response;
+-import okhttp3.ResponseBody;
+-import okio.Buffer;
+-import okio.BufferedSource;
+-import okio.ForwardingSource;
+-import okio.Okio;
+-import okio.Source;
+-
+-import java.io.BufferedInputStream;
+-import java.io.ByteArrayInputStream;
+-import java.io.File;
+-import java.io.FileOutputStream;
+-import java.io.IOException;
+-import java.io.InputStream;
+-import java.io.OutputStream;
+-import java.net.SocketTimeoutException;
+-import java.net.UnknownHostException;
+-import java.util.HashMap;
+-import java.util.Map;
+-import java.util.Random;
+-
+-/**
+- * Progress listener example:
+- * <pre>{@code
+- * final ProgressListener progressListener = new ProgressListener() {
+- *     @Override
+- *     public void update(long bytesRead, long contentLength, boolean done) {
+- *         System.out.println(bytesRead);
+- *         System.out.println(contentLength);
+- *         System.out.println(done);
+- *         System.out.format("%d%% done\n", (100 * bytesRead) / contentLength);
+- *     }
+- * };
+- * MyRequest.setProgressListener(progressListener);
+- * }</pre>
+- */
+-public final class DownloadManager {
+-    private static final String TAG = DownloadManager.class.getSimpleName();
+-    private static final int NUM_TRIES = 10;
+-    private final Context mContext;
+-    private final OkHttpClient mClient;
+-    private MyRequest mRequest;
+-    private long mRequestId;
+-    private InputStream mResponseStream;
+-    private int mTotalLen = 0;
+-    private Uri mFileUri;
+-    // NEWTUBE(update-stall): a download is abandoned when a whole window passes with (almost) no
+-    // bytes, NOT after a fixed wall-clock budget. The old 60 s cap zeroed any APK download slower
+-    // than ~9 Mbps and the caller deleted it, so a slow link re-downloaded the first 60 s of the
+-    // APK on every check and never finished. A fully silent socket still fails on the read timeout.
+-    static final long STALL_WINDOW_MS = 30 * 1_000;
+-    static final long STALL_MIN_BYTES = 32 * 1024; // ~1 KB/s over the window
+-    // NEWTUBE(update-metered): how often an automatic download re-checks for a metered network
+-    static final long METERED_CHECK_INTERVAL_MS = 2_000;
+-    public static final String METERED_MESSAGE = "Automatic update download skipped: metered network";
+-    private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.114 Safari/537.36";
+-    private static final String ACCEPT_CONTENT = "*/*";
+-    private final Map<String, String> mHeaders = new HashMap<>();
+-
+-    public DownloadManager(Context context) {
+-        mContext = context;
+-        mClient = createOkHttpClient();
+-        mHeaders.put("User-Agent", USER_AGENT);
+-        mHeaders.put("Accept", ACCEPT_CONTENT);
+-    }
+-
+-    private void doDownload() {
+-        if (!isNetworkAvailable()) {
+-            MessageHelpers.showMessage(mContext, "Internet connection not available!");
+-        }
+-
+-        String url = mRequest.mDownloadUri.toString();
+-
+-        // NEWTUBE(update-metered): a download nobody asked for doesn't start on a metered network
+-        if (!mRequest.isMeteredAllowed() && isActiveNetworkMetered(mContext)) {
+-            android.util.Log.d("NetPath", "update-download skip reason=metered");
+-            throw new IllegalStateException(METERED_MESSAGE);
+-        }
+-
+-        Log.d(TAG, "Starting download %s...", url);
+-
+-        // NEWTUBE(update-flow): the Call is kept on the request so the user's Cancel aborts the
+-        // transfer at once (OkHttpManager.doRequest, used before, never exposed it).
+-        Request request = new Request.Builder()
+-                .url(url)
+-                .headers(Headers.of(mHeaders))
+-                .build();
+-        Call call = mClient.newCall(request);
+-        mRequest.attach(call);
+-
+-        Response response;
+-
+-        try {
+-            response = call.execute();
+-        } catch (IOException ex) {
+-            Log.e(TAG, ex.getMessage()); // network error
+-            throw new IllegalStateException("Interrupted OkHttp request to " + url, ex);
+-        }
+-
+-        if (response == null || response.body() == null) {
+-            throw new IllegalStateException("Error: bad response");
+-        }
+-
+-        mResponseStream = new BufferedInputStream(response.body().byteStream());
+-
+-        if (mRequest.mDestinationUri != null) {
+-            // NOTE: actual downloading is happen when reading the stream to file
+-            mFileUri = streamToFile(mResponseStream, getDestination());
+-        }
+-    }
+-
+-    //private void doDownload() {
+-    //    if (!isNetworkAvailable()) {
+-    //        MessageHelpers.showMessage(mContext, "Internet connection not available!");
+-    //    }
+-    //
+-    //    String url = mRequest.mDownloadUri.toString();
+-    //
+-    //    Response response = OkHttpHelpers.doOkHttpRequest(url, mClient);
+-    //
+-    //    if (response == null || response.body() == null) {
+-    //        throw new IllegalStateException("Error: bad response");
+-    //    }
+-    //
+-    //    try {
+-    //        // NOTE: actual downloading is going here (while reading a stream)
+-    //        mResponseStream = new ByteArrayInputStream(response.body().bytes());
+-    //    } catch (IOException ex) {
+-    //        throw new IllegalStateException(ex);
+-    //    }
+-    //}
+-
+-    private void doDownload2() {
+-        if (!isNetworkAvailable()) {
+-            MessageHelpers.showMessage(mContext, "Internet connection not available!");
+-        }
+-
+-        String url = mRequest.mDownloadUri.toString();
+-
+-        Request request = new Request.Builder()
+-                .url(url)
+-                .build();
+-
+-        for (int tries = NUM_TRIES; tries > 0; tries--) {
+-            try {
+-                Response response = mClient.newCall(request).execute();
+-                if (!response.isSuccessful()) throw new IllegalStateException("Unexpected code " + response);
+-
+-                // NOTE: actual downloading is going here (while reading a stream)
+-                mResponseStream = new ByteArrayInputStream(response.body().bytes());
+-                break; // no exception is thrown - job is done
+-            } catch (SocketTimeoutException | UnknownHostException ex) {
+-                if (tries == 1) // swallow num times
+-                    throw new IllegalStateException(ex);
+-            } catch (IOException | RuntimeException ex) {
+-                throw new IllegalStateException(ex);
+-            }
+-        }
+-
+-    }
+-
+-    private OkHttpClient createOkHttpClient() {
+-        Interceptor intercept = new Interceptor() {
+-            @Override
+-            public Response intercept(Chain chain) throws IOException {
+-                Response originalResponse = chain.proceed(chain.request());
+-                return originalResponse.newBuilder().body(new ProgressResponseBody(originalResponse.body(), mRequest.mProgressListener)).build();
+-            }
+-        };
+-
+-        //Builder builder = new OkHttpClient.Builder()
+-        //        .addNetworkInterceptor(intercept);
+-        //
+-        //OkHttpCommons.setupBuilder(builder);
+-
+-        // Streaming variant: the shared client now carries a 45s callTimeout (a total bound, so a
+-        // dribbling link can no longer hang a request forever). An APK is tens of MB and legitimately
+-        // takes longer than that on any ordinary mobile link, so the download takes the exempt
+-        // client - same pool and config, no total bound.
+-        Builder builder = OkHttpManager.instance().getStreamingClient().newBuilder()
+-                .addNetworkInterceptor(intercept);
+-
+-        return builder.build();
+-    }
+-
+-    private Uri streamToFile(InputStream is, Uri destination) {
+-        if (destination == null) {
+-            return null;
+-        }
+-
+-        FileOutputStream fos = null;
+-
+-        try {
+-            fos = new FileOutputStream(destination.getPath());
+-
+-            // The probe is re-read on every check: a user-initiated re-check can lift the restriction
+-            // mid-download, and the binder call is skipped entirely while metered is allowed.
+-            Transfer transfer = copyGuarded(is, fos, SystemClock::elapsedRealtime,
+-                    () -> !mRequest.isMeteredAllowed() && isActiveNetworkMetered(mContext));
+-
+-            android.util.Log.d("NetPath", transfer.mAbortReason == null ?
+-                    "update-download done bytes=" + transfer.mBytes + " ms=" + transfer.mElapsedMs :
+-                    "update-download " + transfer.mAbortReason + " bytes=" + transfer.mBytes + " ms=" + transfer.mElapsedMs);
+-
+-            // zero length = the caller discards the file
+-            mTotalLen = transfer.mAbortReason == null ? (int) transfer.mBytes : 0;
+-        } catch (IOException ex) {
+-            throw new IllegalStateException(ex);
+-        } finally {
+-            FileHelpers.closeStream(fos);
+-            FileHelpers.closeStream(is);
+-        }
+-
+-        return destination;
+-    }
+-
+-    //private Uri streamToFile(InputStream is, Uri destination) {
+-    //    if (destination == null) {
+-    //        return null;
+-    //    }
+-    //
+-    //    FileOutputStream fos = null;
+-    //
+-    //    try {
+-    //        fos = new FileOutputStream(destination.getPath());
+-    //
+-    //        byte[] buffer = new byte[1024];
+-    //        int len1;
+-    //        int totalLen = 0;
+-    //        while ((len1 = is.read(buffer)) != -1) {
+-    //            totalLen += len1;
+-    //            fos.write(buffer, 0, len1);
+-    //        }
+-    //
+-    //        mTotalLen = totalLen;
+-    //    } catch (IOException ex) {
+-    //        throw new IllegalStateException(ex);
+-    //    } finally {
+-    //        FileHelpers.closeStream(fos);
+-    //        FileHelpers.closeStream(is);
+-    //    }
+-    //
+-    //    return destination;
+-    //}
+-
+-    private Uri getDestination() {
+-        if (mRequest.mDestinationUri != null) {
+-            return mRequest.mDestinationUri;
+-        }
+-
+-        File cacheDir = FileHelpers.getCacheDir(mContext);
+-
+-        if (cacheDir == null) {
+-            return null;
+-        }
+-
+-        File outputFile = new File(cacheDir, "tmp_file");
+-        return Uri.fromFile(outputFile);
+-    }
+-
+-    public long enqueue(MyRequest request) {
+-        mFileUri = null;
+-        mRequest = request;
+-        mRequestId = new Random().nextLong();
+-
+-        doDownload();
+-
+-        return mRequestId;
+-    }
+-
+-    //public long enqueue(MyRequest request) {
+-    //    mFileUri = null;
+-    //    mRequest = request;
+-    //    mRequestId = new Random().nextLong();
+-    //
+-    //    doDownload();
+-    //
+-    //    if (mRequest.mDestinationUri != null) {
+-    //        mFileUri = streamToFile(mResponseStream, getDestination());
+-    //    }
+-    //
+-    //    return mRequestId;
+-    //}
+-
+-    public void remove(long downloadId) {
+-        mClient.dispatcher().cancelAll();
+-    }
+-
+-    public Uri getUriForDownloadedFile(long requestId) {
+-        if (mFileUri == null) {
+-            mFileUri = streamToFile(mResponseStream, getDestination());
+-        }
+-
+-        return mFileUri;
+-    }
+-
+-    /**
+-     * Length in bytes of the file that obtained via {@link #getUriForDownloadedFile(long)}
+-     * @param requestId unique request id
+-     * @return length of the file in bytes
+-     */
+-    public int getSizeForDownloadedFile(long requestId) {
+-        return mTotalLen;
+-    }
+-
+-    public InputStream getStreamForDownloadedFile(long requestId) {
+-        return mResponseStream;
+-    }
+-
+-    private boolean isNetworkAvailable() {
+-        ConnectivityManager connectivityManager
+-                = (ConnectivityManager) mContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+-        NetworkInfo activeNetworkInfo = connectivityManager.getActiveNetworkInfo();
+-        return activeNetworkInfo != null && activeNetworkInfo.isConnected();
+-    }
+-
+-    /**
+-     * NEWTUBE(update-metered): cellular, a metered hotspot, or a Wi-Fi the user marked metered.
+-     * Unknown (no service, no permission) counts as unmetered, i.e. the old behavior.
+-     */
+-    public static boolean isActiveNetworkMetered(Context context) {
+-        try {
+-            ConnectivityManager connectivityManager = context != null ?
+-                    (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE) : null;
+-            return connectivityManager != null && connectivityManager.isActiveNetworkMetered();
+-        } catch (RuntimeException e) { // SecurityException without ACCESS_NETWORK_STATE
+-            Log.e(TAG, "isActiveNetworkMetered: %s", e.getMessage());
+-            return false;
+-        }
+-    }
+-
+-    interface Clock {
+-        long nowMs();
+-    }
+-
+-    interface MeteredProbe {
+-        /** @return true if the transfer must stop because it would continue on a metered network */
+-        boolean isMeteredBlocked();
+-    }
+-
+-    /** Outcome of {@link #copyGuarded}. */
+-    static final class Transfer {
+-        static final String STALL = "stall";
+-        static final String METERED = "abort reason=metered";
+-        static final String METERED_AT_END = "reject reason=metered-at-end";
+-        final long mBytes;
+-        final long mElapsedMs;
+-        /** null = complete */
+-        final String mAbortReason;
+-
+-        Transfer(long bytes, long elapsedMs, String abortReason) {
+-            mBytes = bytes;
+-            mElapsedMs = elapsedMs;
+-            mAbortReason = abortReason;
+-        }
+-    }
+-
+-    /**
+-     * NEWTUBE(update-stall/update-metered): copies the body to the file under two guards - the
+-     * progress watchdog, and (for a download nobody asked for) a metered check every
+-     * {@link #METERED_CHECK_INTERVAL_MS} of transfer plus once more at the end, so a Wi-Fi ->
+-     * cellular handover can't slip the rest of the APK through on the metered network.
+-     */
+-    static Transfer copyGuarded(InputStream is, OutputStream os, Clock clock, MeteredProbe meteredProbe) throws IOException {
+-        long startMs = clock.nowMs();
+-        StallWatch stallWatch = new StallWatch(STALL_WINDOW_MS, STALL_MIN_BYTES, startMs);
+-        long nextMeteredCheckMs = startMs + METERED_CHECK_INTERVAL_MS;
+-
+-        byte[] buffer = new byte[1024];
+-        int len;
+-        long total = 0;
+-
+-        while ((len = is.read(buffer)) != -1) {
+-            total += len;
+-            os.write(buffer, 0, len);
+-
+-            long nowMs = clock.nowMs();
+-
+-            if (stallWatch.onBytes(len, nowMs) == StallWatch.STALLED) {
+-                // Oops. Downloading has stalled. Cancelling...
+-                return new Transfer(total, nowMs - startMs, Transfer.STALL);
+-            }
+-
+-            // Wi-Fi -> cellular handover mid-download (a binder call: time-bounded, not per chunk)
+-            if (nowMs >= nextMeteredCheckMs) {
+-                nextMeteredCheckMs = nowMs + METERED_CHECK_INTERVAL_MS;
+-
+-                if (meteredProbe.isMeteredBlocked()) {
+-                    return new Transfer(total, nowMs - startMs, Transfer.METERED);
+-                }
+-            }
+-        }
+-
+-        long endMs = clock.nowMs();
+-
+-        // The tail may have arrived within one check interval of a handover
+-        if (meteredProbe.isMeteredBlocked()) {
+-            return new Transfer(total, endMs - startMs, Transfer.METERED_AT_END);
+-        }
+-
+-        return new Transfer(total, endMs - startMs, null);
+-    }
+-
+-    /**
+-     * NEWTUBE(update-stall): progress watchdog. The transfer is stalled when a full window closes
+-     * with fewer than {@code minBytes} received in it.
+-     */
+-    static final class StallWatch {
+-        static final int OK = 0;
+-        /** A window just closed and the transfer made enough progress in it. */
+-        static final int WINDOW = 1;
+-        static final int STALLED = 2;
+-        private final long mWindowMs;
+-        private final long mMinBytes;
+-        private long mWindowStartMs;
+-        private long mWindowBytes;
+-
+-        StallWatch(long windowMs, long minBytes, long nowMs) {
+-            mWindowMs = windowMs;
+-            mMinBytes = minBytes;
+-            mWindowStartMs = nowMs;
+-        }
+-
+-        int onBytes(long bytes, long nowMs) {
+-            mWindowBytes += bytes;
+-
+-            if (nowMs - mWindowStartMs < mWindowMs) {
+-                return OK;
+-            }
+-
+-            boolean stalled = mWindowBytes < mMinBytes;
+-            mWindowStartMs = nowMs;
+-            mWindowBytes = 0;
+-
+-            return stalled ? STALLED : WINDOW;
+-        }
+-    }
+-
+-    private static class ProgressResponseBody extends ResponseBody {
+-
+-        private final ResponseBody responseBody;
+-        private final ProgressListener progressListener;
+-        private BufferedSource bufferedSource;
+-
+-        ProgressResponseBody(ResponseBody responseBody, ProgressListener progressListener) {
+-            this.responseBody = responseBody;
+-            this.progressListener = progressListener;
+-        }
+-
+-        @Override
+-        public MediaType contentType() {
+-            return responseBody.contentType();
+-        }
+-
+-        @Override
+-        public long contentLength() {
+-            return responseBody.contentLength();
+-        }
+-
+-        @Override
+-        public BufferedSource source() {
+-            if (bufferedSource == null) {
+-                bufferedSource = Okio.buffer(source(responseBody.source()));
+-            }
+-            return bufferedSource;
+-        }
+-
+-        private Source source(Source source) {
+-            return new ForwardingSource(source) {
+-                long totalBytesRead = 0L;
+-
+-                @Override
+-                public long read(Buffer sink, long byteCount) throws IOException {
+-                    long bytesRead = super.read(sink, byteCount);
+-
+-                    if (progressListener == null) {
+-                        return bytesRead;
+-                    }
+-
+-                    // read() returns the number of bytes read, or -1 if this source is exhausted.
+-                    totalBytesRead += bytesRead != -1 ? bytesRead : 0;
+-                    progressListener.update(totalBytesRead, responseBody.contentLength(), bytesRead == -1);
+-                    return bytesRead;
+-                }
+-            };
+-        }
+-    }
+-
+-    public interface ProgressListener {
+-        void update(long bytesRead, long contentLength, boolean done);
+-    }
+-
+-    public static class MyRequest {
+-        private final Uri mDownloadUri;
+-        private Uri mDestinationUri;
+-        private ProgressListener mProgressListener;
+-        private volatile boolean mAllowMetered = true;
+-        private volatile Call mCall;
+-        private volatile boolean mCancelled;
+-
+-        public MyRequest(Uri uri) {
+-            mDownloadUri = uri;
+-        }
+-
+-        /**
+-         * NEWTUBE(update-metered): false = refuse to start, and stop at the next progress window,
+-         * while the active network is metered. Can be flipped to true mid-download (the user asked).
+-         */
+-        public void setAllowMetered(boolean allow) {
+-            mAllowMetered = allow;
+-        }
+-
+-        public boolean isMeteredAllowed() {
+-            return mAllowMetered;
+-        }
+-
+-        public void setDestinationUri(Uri uri) {
+-            mDestinationUri = uri;
+-        }
+-
+-        public void setProgressListener(ProgressListener listener) {
+-            mProgressListener = listener;
+-        }
+-
+-        /** NEWTUBE(update-flow): aborts the transfer from any thread; reads then fail. */
+-        public void cancel() {
+-            mCancelled = true;
+-            Call call = mCall;
+-            if (call != null) {
+-                call.cancel();
+-            }
+-        }
+-
+-        void attach(Call call) {
+-            mCall = call;
+-            if (mCancelled) {
+-                call.cancel();
+-            }
+-        }
+-    }
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadManagerTask.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadManagerTask.java
+deleted file mode 100644
+index 4258808..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/DownloadManagerTask.java
++++ /dev/null
+@@ -1,145 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.other.downloadmanager;
+-
+-import android.annotation.SuppressLint;
+-import android.content.Context;
+-import android.net.Uri;
+-import android.os.AsyncTask;
+-import com.liskovsoft.sharedutils.helpers.FileHelpers;
+-import com.liskovsoft.sharedutils.mylogger.Log;
+-
+-import java.io.File;
+-
+-public class DownloadManagerTask extends AsyncTask<Void, Integer, Integer> {
+-    private static final String TAG = DownloadManagerTask.class.getSimpleName();
+-    private static final String DEFAULT_DOWNLOAD_FILE_NAME = "tmp.apk";
+-
+-    /**
+-     * Interface used to download the Crosswalk runtime
+-     */
+-    public static abstract class DownloadListener {
+-        /**
+-         * Run on the UI thread to notify download is started
+-         */
+-        public void onDownloadStarted() {}
+-
+-        /**
+-         * Run on the UI thread to notify the download progress
+-         * @param percentage Shows the download progress in percentage
+-         */
+-        public void onDownloadUpdated(int percentage) {}
+-
+-        /**
+-         * Run on the UI thread to notify download is cancelled
+-         */
+-        public void onDownloadCancelled() {}
+-
+-        /**
+-         * Run on the UI thread to notify download is completed successfully
+-         * @param uri The Uri where the downloaded file is stored
+-         */
+-        public void onDownloadCompleted(Uri uri) {}
+-
+-        /**
+-         * Run on the UI thread to notify download failed
+-         *
+-         * @param status The download status defined in android.app.DownloadManager.
+-         *               The value maybe STATUS_FAILED or STATUS_PAUSED
+-         * @param error The download error defined in android.app.DownloadManager.
+-         *              This parameter only makes sense when the status is STATUS_FAILED
+-         */
+-        public void onDownloadFailed(int status, int error) {}
+-    }
+-
+-    private final DownloadListener mListener;
+-    @SuppressLint("StaticFieldLeak")
+-    private final Context mContext;
+-    private final String mDownloadUrl;
+-    private final DownloadManager mDownloadManager;
+-    private long mDownloadId;
+-    private boolean isDone;
+-
+-    public DownloadManagerTask(DownloadListener listener, Context context, String url) {
+-        super();
+-        mListener = listener;
+-        mContext = context;
+-        mDownloadUrl = url;
+-        mDownloadManager = new DownloadManager(mContext);
+-    }
+-
+-    @Override
+-    protected void onPreExecute() {
+-        Log.d(TAG, "DownloadManagerTask started, " + mDownloadUrl);
+-        mListener.onDownloadStarted();
+-    }
+-
+-    @Override
+-    protected Integer doInBackground(Void... params) {
+-        if (mDownloadUrl == null) return android.app.DownloadManager.STATUS_FAILED;
+-
+-
+-        String savedFile = DEFAULT_DOWNLOAD_FILE_NAME;
+-
+-        File downloadDir = FileHelpers.getCacheDir(mContext);
+-
+-        File downloadFile = new File(downloadDir, savedFile);
+-        if (downloadFile.isFile()) downloadFile.delete();
+-
+-        DownloadManager.MyRequest request = new DownloadManager.MyRequest(Uri.parse(mDownloadUrl));
+-        request.setDestinationUri(Uri.fromFile(downloadFile));
+-        request.setProgressListener((bytesRead, contentLength, done) -> {
+-            publishProgress((int)bytesRead, (int)contentLength);
+-            isDone = done;
+-        });
+-
+-        try {
+-            mDownloadId = mDownloadManager.enqueue(request);
+-        } catch (IllegalStateException ex) {
+-            Log.e(TAG, ex.getMessage(), ex);
+-            //MessageHelpers.showMessage(mContext, TAG, ex);
+-        }
+-
+-        return isDone ? android.app.DownloadManager.STATUS_SUCCESSFUL : android.app.DownloadManager.STATUS_FAILED;
+-    }
+-
+-    @Override
+-    protected void onProgressUpdate(Integer... progress) {
+-        Log.d(TAG, "DownloadManagerTask updated: " + progress[0] + "/" + progress[1]);
+-        int percentage = 0;
+-        if (progress[1] > 0) {
+-            percentage = (int) (progress[0] * 100.0 / progress[1]);
+-            mListener.onDownloadUpdated(percentage);
+-        }
+-    }
+-
+-    @Override
+-    protected void onCancelled(Integer result) {
+-        mDownloadManager.remove(mDownloadId);
+-
+-        Log.d(TAG, "DownloadManagerTask cancelled");
+-        mListener.onDownloadCancelled();
+-    }
+-
+-    @Override
+-    protected void onPostExecute(Integer result) {
+-        Log.d(TAG, "DownloadManagerTask finished, " + result);
+-
+-        if (result == android.app.DownloadManager.STATUS_SUCCESSFUL) {
+-            try {
+-                Uri uri = mDownloadManager.getUriForDownloadedFile(mDownloadId);
+-
+-                Log.d(TAG, "Uri for downloaded file: " + uri);
+-
+-                if (uri != null) {
+-                    mListener.onDownloadCompleted(uri);
+-                }
+-            } catch (IllegalStateException ex) {
+-                Log.e(TAG, ex.getMessage(), ex);
+-                //MessageHelpers.showMessage(mContext, TAG, ex);
+-                mListener.onDownloadFailed(result, android.app.DownloadManager.ERROR_UNKNOWN);
+-            }
+-        } else {
+-            int error = android.app.DownloadManager.ERROR_UNKNOWN;
+-            mListener.onDownloadFailed(result, error);
+-        }
+-    }
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/GoogleResolver.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/GoogleResolver.java
+deleted file mode 100644
+index 60061e0..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/GoogleResolver.java
++++ /dev/null
+@@ -1,99 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.other.downloadmanager;
+-
+-import android.util.Log;
+-import org.xbill.DNS.ARecord;
+-import org.xbill.DNS.Lookup;
+-import org.xbill.DNS.Record;
+-import org.xbill.DNS.Resolver;
+-import org.xbill.DNS.SimpleResolver;
+-import org.xbill.DNS.TextParseException;
+-import org.xbill.DNS.Type;
+-
+-import java.net.Inet4Address;
+-import java.net.InetAddress;
+-import java.net.InterfaceAddress;
+-import java.net.NetworkInterface;
+-import java.net.SocketException;
+-import java.net.UnknownHostException;
+-import java.util.ArrayList;
+-import java.util.Enumeration;
+-import java.util.List;
+-
+-/**
+- * Try to resolve address with Google's dns below
+- * <pre>
+- * IPv4:
+- * 8.8.8.8
+- * 8.8.4.4
+- * </pre>
+- * <pre>
+- * IPv6:
+- * 2001:4860:4860::8888
+- * 2001:4860:4860::8844
+- * </pre>
+- */
+-public class GoogleResolver {
+-    private static final String TAG = GoogleResolver.class.getSimpleName();
+-    private static final String GOOGLE_DNS_IPV4 = "8.8.8.8";
+-    private static final String GOOGLE_DNS_IPV6 = "2001:4860:4860::8888";
+-    private static final int RESOLVE_TIMEOUT_S = 5;
+-    private final Resolver resolver;
+-
+-    public GoogleResolver() {
+-        String dns = findProperServer();
+-        resolver = createResolver(dns);
+-        resolver.setTimeout(RESOLVE_TIMEOUT_S);
+-    }
+-
+-    private Resolver createResolver(String dns) {
+-        try {
+-            return new SimpleResolver(dns);
+-        } catch (UnknownHostException ex) {
+-            Log.e(TAG, ex.getMessage(), ex);
+-            throw new IllegalStateException(ex);
+-        }
+-    }
+-
+-    public List<InetAddress> resolve(String host) {
+-        List<InetAddress> hostIPs = new ArrayList<>();
+-        try {
+-            Lookup lookup = new Lookup(host, Type.A);
+-            lookup.setResolver(resolver);
+-            Record[] records = lookup.run();
+-            if (records == null) {
+-                return hostIPs;
+-            }
+-            for (Record record : records) {
+-                hostIPs.add(((ARecord) record).getAddress());
+-            }
+-        } catch (TextParseException ex) {
+-            Log.e(TAG, ex.getMessage(), ex);
+-            throw new IllegalStateException(ex);
+-        }
+-        return hostIPs;
+-    }
+-
+-    private String findProperServer() {
+-        return testIPv4() ? GOOGLE_DNS_IPV4 : GOOGLE_DNS_IPV6;
+-    }
+-
+-    private boolean testIPv4() {
+-        try {
+-            Enumeration<NetworkInterface> networks = NetworkInterface.getNetworkInterfaces();
+-            while (networks.hasMoreElements()) {
+-                NetworkInterface network = networks.nextElement();
+-                for (InterfaceAddress address : network.getInterfaceAddresses()) {
+-                    if (address.getAddress() instanceof Inet4Address) {
+-                        // found IPv4 address
+-                        // do any other validation of address you may need here
+-                        return true;
+-                    }
+-                }
+-            }
+-            return false;
+-        } catch (SocketException e) {
+-            e.printStackTrace();
+-            throw new IllegalStateException(e);
+-        }
+-    }
+-}
+diff --git a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/utils/StreamUtils.java b/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/utils/StreamUtils.java
+deleted file mode 100644
+index 08644ba..0000000
+--- a/appupdatechecker2/src/main/java/com/liskovsoft/appupdatechecker2/utils/StreamUtils.java
++++ /dev/null
+@@ -1,32 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.utils;
+-
+-import java.io.ByteArrayOutputStream;
+-import java.io.IOException;
+-import java.io.InputStream;
+-
+-/**
+- * Replacement for prebuilt melautils.jar StreamUtils class.
+- * This provides F-Droid compliant source code for the same functionality.
+- */
+-public class StreamUtils {
+-    private static final int BUFFER_SIZE = 8192;
+-
+-    /**
+-     * Reads an InputStream and returns its content as a String.
+-     */
+-    public static String inputStreamToString(InputStream is) throws IOException {
+-        if (is == null) {
+-            return null;
+-        }
+-        
+-        ByteArrayOutputStream result = new ByteArrayOutputStream();
+-        byte[] buffer = new byte[BUFFER_SIZE];
+-        int length;
+-        
+-        while ((length = is.read(buffer)) != -1) {
+-            result.write(buffer, 0, length);
+-        }
+-        
+-        return result.toString("UTF-8");
+-    }
+-}
+diff --git a/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/core/UpdateManifestTest.java b/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/core/UpdateManifestTest.java
+deleted file mode 100644
+index 2c7e75d..0000000
+--- a/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/core/UpdateManifestTest.java
++++ /dev/null
+@@ -1,108 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.core;
+-
+-import com.liskovsoft.appupdatechecker2.ReleaseNotes;
+-
+-import org.json.JSONException;
+-import org.json.JSONObject;
+-import org.junit.Test;
+-
+-import java.util.Arrays;
+-import java.util.Collections;
+-import java.util.List;
+-
+-import static org.junit.Assert.assertEquals;
+-import static org.junit.Assert.assertNull;
+-import static org.junit.Assert.assertTrue;
+-
+-/**
+- * NEWTUBE(update-flow): the update screen shows each version's notes on their own, in the user's
+- * language, and the download size when the manifest carries it. The manifest below is the shape
+- * tools/update_manifest.py writes (keys in no particular order, as JSONObject iterates them).
+- */
+-public class UpdateManifestTest {
+-    private static final String MANIFEST = "{"
+-            + "\"1.10.3\": {\"versionCode\": 11003, \"changelog\": [\"Dislike counts are now opt-in.\"],"
+-            + "  \"changelog_es\": [\"El contador de «no me gusta» ahora es opcional.\"]},"
+-            + "\"package\": {"
+-            + "  \"downloadUrlList_arm64-v8a\": [\"https://example.org/NewTube_1.10.5_arm64-v8a.apk\"],"
+-            + "  \"downloadSize_arm64-v8a\": 41234567,"
+-            + "  \"downloadUrlList\": [\"https://example.org/NewTube_1.10.5_universal.apk\"],"
+-            + "  \"downloadSize\": 68860517},"
+-            + "\"1.10.5\": {\"versionCode\": 11005, \"changelog\": [\"Updates show their progress.\", \"What's new after updating.\"]},"
+-            + "\"1.10.4\": {\"versionCode\": 11004, \"changelog\": [\"Text follows your phone's font size.\"],"
+-            + "  \"changelog_es\": [\"El texto sigue el tamaño de letra del móvil.\"]}"
+-            + "}";
+-
+-    private static UpdateManifest parse(String abi, String language) throws JSONException {
+-        return UpdateManifest.parse(new JSONObject(MANIFEST), abi, language);
+-    }
+-
+-    @Test
+-    public void releasesAreNewestFirst() throws JSONException {
+-        UpdateManifest manifest = parse("arm64-v8a", "en");
+-
+-        assertEquals(Arrays.asList(11005, 11004, 11003), codes(manifest.releases));
+-        assertEquals("1.10.5", manifest.latest().versionName);
+-    }
+-
+-    @Test
+-    public void newerThanTheInstalledVersionOnly() throws JSONException {
+-        UpdateManifest manifest = parse("arm64-v8a", "en");
+-
+-        assertEquals(Arrays.asList(11005, 11004), codes(manifest.newerThan(11003)));
+-        assertEquals(Collections.emptyList(), codes(manifest.newerThan(11005)));
+-        assertEquals("1.10.3", manifest.find(11003).versionName);
+-        assertNull(manifest.find(11002)); // no longer listed
+-    }
+-
+-    @Test
+-    public void notesInTheUsersLanguageElseEnglish() throws JSONException {
+-        UpdateManifest manifest = parse("arm64-v8a", "es");
+-
+-        assertEquals(Collections.singletonList("El texto sigue el tamaño de letra del móvil."), manifest.find(11004).lines);
+-        // 1.10.5 has no Spanish list
+-        assertEquals(Arrays.asList("Updates show their progress.", "What's new after updating."), manifest.find(11005).lines);
+-    }
+-
+-    @Test
+-    public void abiListAndItsSize() throws JSONException {
+-        UpdateManifest manifest = parse("arm64-v8a", "en");
+-
+-        assertEquals(Collections.singletonList("https://example.org/NewTube_1.10.5_arm64-v8a.apk"), manifest.downloadUrls);
+-        assertEquals(41234567L, manifest.downloadSize);
+-    }
+-
+-    @Test
+-    public void otherAbisTakeTheUniversalApk() throws JSONException {
+-        UpdateManifest manifest = parse("x86_64", "en");
+-
+-        assertEquals(Collections.singletonList("https://example.org/NewTube_1.10.5_universal.apk"), manifest.downloadUrls);
+-        assertEquals(68860517L, manifest.downloadSize);
+-    }
+-
+-    @Test
+-    public void sizeIsUnknownInOlderManifests() throws JSONException {
+-        JSONObject jo = new JSONObject("{\"package\": {\"downloadUrlList\": [\"https://example.org/a.apk\"]},"
+-                + "\"1.10.4\": {\"versionCode\": 11004, \"changelog\": [\"Check for updates works.\"]}}");
+-
+-        UpdateManifest manifest = UpdateManifest.parse(jo, "arm64-v8a", "en");
+-
+-        assertEquals(-1L, manifest.downloadSize);
+-        assertTrue(manifest.newerThan(11003).size() == 1);
+-    }
+-
+-    @Test(expected = JSONException.class)
+-    public void aManifestWithoutVersionsIsAnError() throws JSONException {
+-        UpdateManifest.parse(new JSONObject("{\"package\": {\"downloadUrl\": \"https://example.org/a.apk\"}}"), "arm64-v8a", "en");
+-    }
+-
+-    private static List<Integer> codes(List<ReleaseNotes> releases) {
+-        Integer[] codes = new Integer[releases.size()];
+-
+-        for (int i = 0; i < codes.length; i++) {
+-            codes[i] = releases.get(i).versionCode;
+-        }
+-
+-        return Arrays.asList(codes);
+-    }
+-}
+diff --git a/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/GuardedTransferTest.java b/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/GuardedTransferTest.java
+deleted file mode 100644
+index d68c69f..0000000
+--- a/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/GuardedTransferTest.java
++++ /dev/null
+@@ -1,129 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.other.downloadmanager;
+-
+-import org.junit.Test;
+-
+-import java.io.ByteArrayOutputStream;
+-import java.io.IOException;
+-import java.io.InputStream;
+-import java.util.concurrent.atomic.AtomicBoolean;
+-import java.util.concurrent.atomic.AtomicInteger;
+-
+-import static org.junit.Assert.assertEquals;
+-import static org.junit.Assert.assertNull;
+-import static org.junit.Assert.assertTrue;
+-
+-/**
+- * NEWTUBE(update-metered): an automatic update download must not finish on a metered network, even
+- * when the handover happens close to the end, and the metered check must stay a bounded-rate
+- * binder call (not one per 1 KB chunk).
+- */
+-public class GuardedTransferTest {
+-    private static final int CHUNK = 1024;
+-
+-    /** Delivers {@code chunks} reads of 1 KB, advancing the fake clock by {@code stepMs} per read. */
+-    private static final class TimedStream extends InputStream {
+-        final long[] mNowMs = {0};
+-        private final long mStepMs;
+-        private int mRemaining;
+-
+-        TimedStream(int chunks, long stepMs) {
+-            mRemaining = chunks;
+-            mStepMs = stepMs;
+-        }
+-
+-        @Override
+-        public int read() {
+-            throw new UnsupportedOperationException();
+-        }
+-
+-        @Override
+-        public int read(byte[] b) {
+-            if (mRemaining == 0) {
+-                return -1;
+-            }
+-            mRemaining--;
+-            mNowMs[0] += mStepMs;
+-            return Math.min(CHUNK, b.length);
+-        }
+-    }
+-
+-    private static DownloadManager.Transfer copy(TimedStream stream, DownloadManager.MeteredProbe probe) throws IOException {
+-        return DownloadManager.copyGuarded(stream, new ByteArrayOutputStream(), () -> stream.mNowMs[0], probe);
+-    }
+-
+-    @Test
+-    public void handoverMidTransferStopsWithinOneCheckInterval() throws IOException {
+-        TimedStream stream = new TimedStream(1_000, 100); // 100 s at ~10 KB/s
+-        long handoverMs = 5_000;
+-
+-        DownloadManager.Transfer transfer = copy(stream, () -> stream.mNowMs[0] >= handoverMs);
+-
+-        assertEquals(DownloadManager.Transfer.METERED, transfer.mAbortReason);
+-        assertTrue("stopped within one interval of the handover: " + transfer.mElapsedMs,
+-                transfer.mElapsedMs < handoverMs + DownloadManager.METERED_CHECK_INTERVAL_MS);
+-    }
+-
+-    @Test
+-    public void handoverInTheLastSecondsRejectsTheFinishedFile() throws IOException {
+-        // The whole tail lands before the next periodic check (e.g. the last ~1.5 s on fast LTE)
+-        TimedStream stream = new TimedStream(15, 100);
+-
+-        DownloadManager.Transfer transfer = copy(stream, () -> stream.mNowMs[0] >= 1_000);
+-
+-        assertEquals(DownloadManager.Transfer.METERED_AT_END, transfer.mAbortReason);
+-        assertEquals(15L * CHUNK, transfer.mBytes);
+-    }
+-
+-    @Test
+-    public void userInitiatedDownloadIsUnaffectedByMeteredNetworks() throws IOException {
+-        // The production probe is "!metered-allowed && metered": a user download never blocks
+-        AtomicBoolean meteredAllowed = new AtomicBoolean(true);
+-        TimedStream stream = new TimedStream(500, 100);
+-
+-        DownloadManager.Transfer transfer = copy(stream, () -> !meteredAllowed.get() && true);
+-
+-        assertNull(transfer.mAbortReason);
+-        assertEquals(500L * CHUNK, transfer.mBytes);
+-    }
+-
+-    @Test
+-    public void userAskingMidDownloadLiftsTheRestriction() throws IOException {
+-        AtomicBoolean meteredAllowed = new AtomicBoolean(false);
+-        TimedStream stream = new TimedStream(500, 100);
+-
+-        DownloadManager.Transfer transfer = copy(stream, () -> {
+-            if (stream.mNowMs[0] >= 1_000) {
+-                meteredAllowed.set(true); // forceCheckForUpdates arrived before the first check
+-            }
+-            return !meteredAllowed.get();
+-        });
+-
+-        assertNull(transfer.mAbortReason);
+-    }
+-
+-    @Test
+-    public void meteredCheckRateIsBoundedByTimeNotChunks() throws IOException {
+-        TimedStream stream = new TimedStream(600, 100); // 600 chunks over 60 s
+-        AtomicInteger checks = new AtomicInteger();
+-
+-        DownloadManager.Transfer transfer = copy(stream, () -> {
+-            checks.incrementAndGet();
+-            return false;
+-        });
+-
+-        assertNull(transfer.mAbortReason);
+-        long expected = 60_000 / DownloadManager.METERED_CHECK_INTERVAL_MS + 1; // periodic + the final one
+-        assertTrue("checks=" + checks.get(), checks.get() <= expected);
+-        assertTrue("checks=" + checks.get(), checks.get() >= expected - 1);
+-    }
+-
+-    @Test
+-    public void stallStillWinsOverTheMeteredCheck() throws IOException {
+-        // 1 KB per 2 s: below the stall floor
+-        TimedStream stream = new TimedStream(100, 2_000);
+-
+-        DownloadManager.Transfer transfer = copy(stream, () -> false);
+-
+-        assertEquals(DownloadManager.Transfer.STALL, transfer.mAbortReason);
+-    }
+-}
+diff --git a/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/StallWatchTest.java b/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/StallWatchTest.java
+deleted file mode 100644
+index 213ed71..0000000
+--- a/appupdatechecker2/src/test/java/com/liskovsoft/appupdatechecker2/other/downloadmanager/StallWatchTest.java
++++ /dev/null
+@@ -1,72 +0,0 @@
+-package com.liskovsoft.appupdatechecker2.other.downloadmanager;
+-
+-import org.junit.Test;
+-
+-import static org.junit.Assert.assertEquals;
+-
+-/**
+- * NEWTUBE(update-stall): the updater abandons a download only when it stops making progress, not
+- * after a fixed 60 s (which discarded every APK download slower than ~9 Mbps).
+- */
+-public class StallWatchTest {
+-    private static final long WINDOW = DownloadManager.STALL_WINDOW_MS;
+-    private static final long MIN = DownloadManager.STALL_MIN_BYTES;
+-
+-    @Test
+-    public void slowButSteadyDownloadNeverStalls() {
+-        // 65 MB at 1 Mbps (~125 KB/s) takes ~9 minutes - the old cap killed it at 60 s
+-        DownloadManager.StallWatch watch = new DownloadManager.StallWatch(WINDOW, MIN, 0);
+-        long total = 65L * 1024 * 1024;
+-        long chunk = 125 * 1024;
+-        long nowMs = 0;
+-        int windows = 0;
+-
+-        for (long received = 0; received < total; received += chunk) {
+-            nowMs += 1_000;
+-            int state = watch.onBytes(chunk, nowMs);
+-            assertNotStalled(state);
+-            if (state == DownloadManager.StallWatch.WINDOW) {
+-                windows++;
+-            }
+-        }
+-
+-        assertEquals("healthy windows reported for the metered re-check", nowMs / WINDOW, windows);
+-    }
+-
+-    @Test
+-    public void tricklingDownloadStallsAtTheWindowEnd() {
+-        DownloadManager.StallWatch watch = new DownloadManager.StallWatch(WINDOW, MIN, 0);
+-
+-        // 512 B/s: below the ~1 KB/s floor
+-        for (long t = 1_000; t < WINDOW; t += 1_000) {
+-            assertEquals(DownloadManager.StallWatch.OK, watch.onBytes(512, t));
+-        }
+-
+-        assertEquals(DownloadManager.StallWatch.STALLED, watch.onBytes(512, WINDOW));
+-    }
+-
+-    @Test
+-    public void everyWindowIsJudgedOnItsOwn() {
+-        DownloadManager.StallWatch watch = new DownloadManager.StallWatch(WINDOW, MIN, 0);
+-
+-        // A big burst in window 1 doesn't carry a dead window 2
+-        assertEquals(DownloadManager.StallWatch.OK, watch.onBytes(10 * MIN, 1_000));
+-        assertEquals(DownloadManager.StallWatch.WINDOW, watch.onBytes(1, WINDOW));
+-        assertEquals(DownloadManager.StallWatch.OK, watch.onBytes(1, WINDOW + 1_000));
+-        assertEquals(DownloadManager.StallWatch.STALLED, watch.onBytes(1, 2 * WINDOW));
+-    }
+-
+-    @Test
+-    public void readThatReturnsAfterALongGapClosesTheWindow() {
+-        DownloadManager.StallWatch watch = new DownloadManager.StallWatch(WINDOW, MIN, 0);
+-
+-        // One read blocked for most of the window, then a trickle: judged when the read returns
+-        assertEquals(DownloadManager.StallWatch.STALLED, watch.onBytes(100, WINDOW + 19_000));
+-    }
+-
+-    private static void assertNotStalled(int state) {
+-        if (state == DownloadManager.StallWatch.STALLED) {
+-            throw new AssertionError("steady transfer reported as stalled");
+-        }
+-    }
+-}
+diff --git a/sharedutils/src/main/java/com/liskovsoft/sharedutils/helpers/Helpers.java b/sharedutils/src/main/java/com/liskovsoft/sharedutils/helpers/Helpers.java
+index dc360c7..d98bbaf 100644
+--- a/sharedutils/src/main/java/com/liskovsoft/sharedutils/helpers/Helpers.java
++++ b/sharedutils/src/main/java/com/liskovsoft/sharedutils/helpers/Helpers.java
+@@ -915,41 +915,8 @@ public final class Helpers {
+         return packageInfo;
+     }
+ 
+-    public static void removePackage(Context context, String pkgName) {
+-        Intent intent = new Intent(Intent.ACTION_UNINSTALL_PACKAGE);
+-        intent.setData(Uri.parse("package:" + pkgName));
+-        context.startActivity(intent);
+-    }
+-
+-    public static void removePackageAndGetResult(Activity context, String pkgName) {
+-        Intent intent = new Intent(Intent.ACTION_UNINSTALL_PACKAGE);
+-        intent.setData(Uri.parse("package:" + pkgName));
+-        context.startActivityForResult(intent, REMOVE_PACKAGE_CODE);
+-    }
+-
+-    // NOTE: as of Oreo you must also add the REQUEST_INSTALL_PACKAGES permission to your manifest. Otherwise it just silently fails
+-    public static void installPackage(Context context, String packagePath) {
+-        if (packagePath == null || context == null) {
+-            return;
+-        }
+-
+-        Uri file = FileHelpers.getFileUri(context, packagePath);
+-
+-        if (file == null) {
+-            return;
+-        }
+-
+-        Intent intent = new Intent(Intent.ACTION_VIEW);
+-        intent.setDataAndType(file, "application/vnd.android.package-archive");
+-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION); // without this flag android returned a intent error!
+-
+-        try {
+-            context.getApplicationContext().startActivity(intent);
+-        } catch (ActivityNotFoundException | NullPointerException e) {
+-            // NullPointerException: Attempt to get length of null array
+-            e.printStackTrace();
+-        }
+-    }
++    // Car build: removePackage / removePackageAndGetResult / installPackage are gone with the
++    // in-app updater and the TV bridge installers; the app never starts an install or uninstall.
+ 
+     public static List<ApplicationInfo> getInstalledPackages(Context context) {
+         final PackageManager pm = context.getPackageManager();
